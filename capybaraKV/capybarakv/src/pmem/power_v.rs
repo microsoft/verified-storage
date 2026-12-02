@@ -298,13 +298,19 @@ impl<PMRegion> PoWERPersistentMemoryRegion<PMRegion>
             perm@.id() == old(self).id(),
             addr + S::spec_size_of() <= old(self)@.len(),
             // The key thing the caller must prove is that all crash states are authorized by `perm`
-            forall |s| can_result_from_partial_write(s, old(self)@.durable_state, addr as int, to_write.spec_to_bytes())
-                  ==> #[trigger] perm@.permits(old(self)@.durable_state, s),
+            forall |bytes: Seq<u8>, s| {
+                &&& S::spec_from_bytes(bytes) == Some(*to_write)
+                &&& #[trigger] can_result_from_partial_write(s, old(self)@.durable_state, addr as int, bytes)
+            } ==> perm@.permits(old(self)@.durable_state, s),
         ensures
             final(self).inv(),
             final(self).constants() == old(self).constants(),
             final(self).id() == old(self).id(),
-            final(self)@.can_result_from_write(old(self)@, addr as int, to_write.spec_to_bytes()),
+            ({
+                let bytes = final(self)@.read_state.subrange(addr as int, addr + S::spec_size_of());
+                &&& S::spec_from_bytes(bytes) == Some(*to_write)
+                &&& final(self)@.can_result_from_write(old(self)@, addr as int, bytes)
+            }),
             perm@.completed(result@),
     {
         self.pm_region.serialize_and_write(addr, to_write, perm)

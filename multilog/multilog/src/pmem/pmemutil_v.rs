@@ -307,7 +307,7 @@ verus! {
             all_elements_unique(cdb_addrs),
             ({
                 let true_cdb_bytes = Seq::new(u64::spec_size_of() as nat, |i: int| mem[cdb_addrs[i]]);
-                let true_cdb = u64::spec_from_bytes(true_cdb_bytes);
+                let true_cdb = u64::spec_from_bytes(true_cdb_bytes).unwrap();
                 &&& u64::bytes_parseable(true_cdb_bytes)
                 &&& true_cdb == CDB_FALSE || true_cdb == CDB_TRUE
                 &&& if impervious_to_corruption { cdb_c@ == true_cdb_bytes }
@@ -316,7 +316,7 @@ verus! {
         ensures
             ({
                 let true_cdb_bytes = Seq::new(u64::spec_size_of() as nat, |i: int| mem[cdb_addrs[i]]);
-                let true_cdb = u64::spec_from_bytes(true_cdb_bytes);
+                let true_cdb = u64::spec_from_bytes(true_cdb_bytes).unwrap();
                 match result {
                     Some(b) => if b { true_cdb == CDB_TRUE }
                                else { true_cdb == CDB_FALSE },
@@ -330,13 +330,13 @@ verus! {
             // `axiom_corruption_detecting_boolean` to justify concluding
             // that, if we read `CDB_FALSE` or `CDB_TRUE`, it can't have
             // been corrupted.
-            if !impervious_to_corruption && (cdb_c@ == CDB_FALSE.spec_to_bytes() || cdb_c@ == CDB_TRUE.spec_to_bytes()) {
+            if !impervious_to_corruption && (cdb_c@ == spec_u64_to_le_bytes(CDB_FALSE) || cdb_c@ == spec_u64_to_le_bytes(CDB_TRUE)) {
                 axiom_corruption_detecting_boolean(cdb_c@, true_cdb_bytes, cdb_addrs);
             }  
         }
         
         let cdb_val = cdb_c.extract_cdb(Ghost(true_cdb_bytes), Ghost(cdb_addrs), Ghost(impervious_to_corruption));
-        assert(cdb_val.spec_to_bytes() == cdb_c@);
+        assert(spec_u64_to_le_bytes(*cdb_val) == cdb_c@);
 
         // If the read encoded CDB is one of the expected ones, translate
         // it into a boolean; otherwise, indicate corruption.
@@ -348,12 +348,6 @@ verus! {
             Some(true)
         }
         else {
-            proof {
-                // This part of the proof can be flaky -- invoking this axiom helps stabilize it
-                // by helping Z3 prove that the real CDB is neither valid value, which implies we are 
-                // not impervious to corruption
-               axiom_to_from_bytes::<u64>(*cdb_val);
-            }
             None
         }
     }
@@ -503,39 +497,4 @@ verus! {
                bytes);
     }
 
-    // Calculates the CRC for a single `PmCopy` object.
-    pub fn calculate_crc<S>(val: &S) -> (out: u64)
-        where
-            S: PmCopy + Sized,
-        requires
-            // this is true in the default implementation of `spec_crc`, but
-            // an impl of `PmCopy` can override the default impl, so
-            // we have to require it here
-            val.spec_crc() == spec_crc_u64(val.spec_to_bytes())
-        ensures
-            val.spec_crc() == out,
-            spec_crc_u64(val.spec_to_bytes()) == out,
-    {
-        let mut digest = CrcDigest::new();
-        digest.write(val);
-        proof {
-            lemma_auto_spec_u64_to_from_le_bytes();
-            digest.bytes_in_digest().lemma_flatten_one_element();
-        }
-        digest.sum64()
-    }
-
-    pub fn calculate_crc_bytes(val: &[u8]) -> (out: u64) 
-        ensures 
-            out == spec_crc_u64(val@),
-            out.spec_to_bytes() == spec_crc_bytes(val@),
-    {
-        let mut digest = CrcDigest::new();
-        digest.write_bytes(val);
-        proof {
-            lemma_auto_spec_u64_to_from_le_bytes();
-            digest.bytes_in_digest().lemma_flatten_one_element();
-        }
-        digest.sum64()
-    }
 }

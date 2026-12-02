@@ -1,4 +1,5 @@
 #![allow(unused_imports)]
+use crate::pmem::crc_t::{calculate_crc, calculate_crc_bytes};
 use vstd::prelude::*;
 
 use crate::common::recover_v::*;
@@ -1034,9 +1035,11 @@ where
                 assert(addrs@ == old_iv.tentative_mapping.list_info[list_addr]);
                 let element_addr = new_row_addr + self.sm.row_element_start;
                 let element_crc_addr = new_row_addr + self.sm.row_element_crc_start;
-                let element_crc = calculate_crc(&new_element);
+                let element_bytes_owned = new_element.copy_to_bytes();
+                let element_bytes = element_bytes_owned.as_slice();
+                let element_crc = calculate_crc_bytes(element_bytes);
 
-                journal.write_object::<L, PermFactory::Perm>(element_addr, &new_element, Tracked(perm_factory.grant_permission()));
+                journal.write_slice::<PermFactory::Perm>(element_addr, element_bytes, Tracked(perm_factory.grant_permission()));
                 journal.write_object::<u64, PermFactory::Perm>(element_crc_addr, &element_crc, Tracked(perm_factory.grant_permission()));
         
                 let next_addr = new_row_addr + self.sm.row_next_start;
@@ -1058,7 +1061,7 @@ where
                         old(journal)@.commit_state,
                         journal@.commit_state,
                         new_row_addr,
-                        new_element,
+                        element_bytes@,
                         next,
                         self.sm
                     );
@@ -1084,8 +1087,8 @@ where
                     let prev_next_crc = calculate_crc(&new_row_addr);
 
                     let mut bytes_to_write = Vec::<u8>::new();
-                    extend_vec_u8_from_slice(&mut bytes_to_write, new_row_addr.as_byte_slice());
-                    extend_vec_u8_from_slice(&mut bytes_to_write, prev_next_crc.as_byte_slice());
+                    extend_vec_u8_from_slice(&mut bytes_to_write, new_row_addr.copy_to_bytes().as_slice());
+                    extend_vec_u8_from_slice(&mut bytes_to_write, prev_next_crc.copy_to_bytes().as_slice());
 
                     match journal.journal_write(prev_next_addr, bytes_to_write) {
                         Ok(()) => {},

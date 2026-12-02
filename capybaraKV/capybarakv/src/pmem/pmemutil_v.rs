@@ -19,7 +19,7 @@ verus! {
 
     proof fn cdb_hamming()
         ensures
-            hamming(CDB_FALSE.spec_to_bytes(), CDB_TRUE.spec_to_bytes()) == 25
+            hamming(vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE), vstd::bytes::spec_u64_to_le_bytes(CDB_TRUE)) == 25
     {
         broadcast use pmcopy_axioms;
         spec_u64_to_le_bytes_to_open(CDB_FALSE);
@@ -48,7 +48,7 @@ verus! {
         assert(popcnt_byte(0x42^0xaa as u8) == 4) by (compute);
         assert(popcnt_byte(0x28^0x21 as u8) == 2) by (compute);
         assert(popcnt_byte(0xa3^0xab as u8) == 1) by (compute);
-        assert(popcnt_seq(xor(CDB_FALSE.spec_to_bytes(), CDB_TRUE.spec_to_bytes())) == seq![5 as nat, 3, 3, 4, 3, 4, 2, 1]);
+        assert(popcnt_seq(xor(vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE), vstd::bytes::spec_u64_to_le_bytes(CDB_TRUE))) == seq![5 as nat, 3, 3, 4, 3, 4, 2, 1]);
         assert(sum(seq![5 as nat, 3, 3, 4, 3, 4, 2, 1]) == 25) by (compute);
     }
 
@@ -176,15 +176,15 @@ verus! {
                 self.maybe_corrupted(cdb_c, cdb, addrs),
                 addrs.no_duplicates(),
                 cdb.len() == u64::spec_size_of(),
-                cdb_c == CDB_FALSE.spec_to_bytes() || cdb_c == CDB_TRUE.spec_to_bytes(),
-                cdb == CDB_FALSE.spec_to_bytes() || cdb == CDB_TRUE.spec_to_bytes(),
+                cdb_c == vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE) || cdb_c == vstd::bytes::spec_u64_to_le_bytes(CDB_TRUE),
+                cdb == vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE) || cdb == vstd::bytes::spec_u64_to_le_bytes(CDB_TRUE),
             ensures
                 cdb_c == cdb
         {
             if cdb_c != cdb {
                 self.maybe_corrupted_hamming(cdb_c, cdb, addrs);
                 cdb_hamming();
-                xor_comm(CDB_FALSE.spec_to_bytes(), CDB_TRUE.spec_to_bytes());
+                xor_comm(vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE), vstd::bytes::spec_u64_to_le_bytes(CDB_TRUE));
             }
         }
     }
@@ -398,20 +398,13 @@ verus! {
     ) -> (result: Option<bool>)
         requires
             bytes_read_from_storage(cdb_c@, true_cdb_bytes, cdb_addr, pmc),
-            ({
-                let true_cdb = u64::spec_from_bytes(true_cdb_bytes);
-                &&& u64::bytes_parseable(true_cdb_bytes)
-                &&& true_cdb == CDB_FALSE || true_cdb == CDB_TRUE
-            }),
+            u64::spec_from_bytes(true_cdb_bytes) == Some(CDB_FALSE) ||
+                u64::spec_from_bytes(true_cdb_bytes) == Some(CDB_TRUE),
         ensures
-            ({
-                let true_cdb = u64::spec_from_bytes(true_cdb_bytes);
-                match result {
-                    Some(b) => if b { true_cdb == CDB_TRUE }
-                               else { true_cdb == CDB_FALSE },
-                    None => !pmc.impervious_to_corruption(),
-                }
-            }),
+            match result {
+                Some(b) => u64::spec_from_bytes(true_cdb_bytes) == Some(if b { CDB_TRUE } else { CDB_FALSE }),
+                None => !pmc.impervious_to_corruption(),
+            },
     {
         let ghost cdb_addrs = Seq::<int>::new(u64::spec_size_of(), |i: int| i + cdb_addr);
                                             
@@ -422,13 +415,13 @@ verus! {
             if pmc.impervious_to_corruption() {
                 pmc.maybe_corrupted_zero(cdb_c@, true_cdb_bytes);
             }
-            if !pmc.impervious_to_corruption() && (cdb_c@ == CDB_FALSE.spec_to_bytes() || cdb_c@ == CDB_TRUE.spec_to_bytes()) {
+            if !pmc.impervious_to_corruption() && (cdb_c@ == vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE) || cdb_c@ == vstd::bytes::spec_u64_to_le_bytes(CDB_TRUE)) {
                 pmc.maybe_corrupted_cdb(cdb_c@, true_cdb_bytes, cdb_addrs);
             }  
         }
         
         let cdb_val = cdb_c.extract_cdb(Ghost(true_cdb_bytes), Ghost(cdb_addrs), Ghost(pmc));
-        assert(cdb_val.spec_to_bytes() == cdb_c@);
+        assert(vstd::bytes::spec_u64_to_le_bytes(*cdb_val) == cdb_c@);
 
         // If the read encoded CDB is one of the expected ones, translate
         // it into a boolean; otherwise, indicate corruption.
@@ -441,10 +434,7 @@ verus! {
         }
         else {
             proof {
-                // This part of the proof can be flaky -- invoking this axiom helps stabilize it
-                // by helping Z3 prove that the real CDB is neither valid value, which implies we are 
-                // not impervious to corruption
-               axiom_to_from_bytes::<u64>(*cdb_val);
+                axiom_u64_from_le_bytes(cdb_c@);
             }
             None
         }
@@ -625,36 +615,6 @@ verus! {
         }
     }
 
-    // Calculates the CRC for a single `PmCopy` object.
-    pub fn calculate_crc<S>(val: &S) -> (out: u64)
-        where
-            S: PmCopy + Sized,
-        requires
-            // this is true in the default implementation of `spec_crc`, but
-            // an impl of `PmCopy` can override the default impl, so
-            // we have to require it here
-            val.spec_crc() == spec_crc_u64(val.spec_to_bytes())
-        ensures
-            val.spec_crc() == out,
-            spec_crc_u64(val.spec_to_bytes()) == out,
-    {
-        let mut digest = CrcDigest::new();
-        digest.write(val);
-        digest.sum64()
-    }
-
-    pub fn calculate_crc_bytes(val: &[u8]) -> (out: u64) 
-        ensures 
-            out == spec_crc_u64(val@),
-            out.spec_to_bytes() == spec_crc_bytes(val@),
-    {
-        let mut digest = CrcDigest::new();
-        digest.write_bytes(val);
-        proof {
-            lemma_auto_spec_u64_to_from_le_bytes();
-        }
-        digest.sum64()
-    }
 
     // This lemma establishes that for any `i` and `n`, if
     //

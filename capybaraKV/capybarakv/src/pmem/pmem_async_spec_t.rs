@@ -217,10 +217,11 @@ verus! {
             ensures
                 final(self).inv(),
                 final(self).constants() == old(self).constants(),
-                final(self)@ == old(self)@.write(addr as int, to_write.spec_to_bytes()),
-                final(self)@.flush().committed().subrange(addr as int, addr + S::spec_size_of()) == to_write.spec_to_bytes(),
-                // if we serialize and write an S to this address, we expect to be able to get it back
-                S::bytes_parseable(final(self)@.flush().committed().subrange(addr as int, addr + S::spec_size_of())), 
+                ({
+                    let bytes = final(self)@.flush().committed().subrange(addr as int, addr + S::spec_size_of());
+                    &&& S::spec_from_bytes(bytes) == Some(*to_write)
+                    &&& final(self)@ == old(self)@.write(addr as int, bytes)
+                }),
         ;
 
         fn flush(&mut self)

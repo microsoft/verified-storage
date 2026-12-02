@@ -450,7 +450,7 @@ impl WriteRestrictedPersistentMemorySubregion
                 relative_addr as int,
                 relative_addr + S::spec_size_of(),
             ),
-            self.view(wrpm).committed().subrange(relative_addr as int, relative_addr + S::spec_size_of()) == true_val.spec_to_bytes(),
+            S::spec_from_bytes(self.view(wrpm).committed().subrange(relative_addr as int, relative_addr + S::spec_size_of())) == Some(true_val),
         ensures
             match result {
                 Ok(bytes) => {
@@ -490,7 +490,7 @@ impl WriteRestrictedPersistentMemorySubregion
                 absolute_addr - self.start(),
                 absolute_addr + S::spec_size_of() - self.start(),
             ),
-            self.view(wrpm).committed().subrange(absolute_addr - self.start(), absolute_addr + S::spec_size_of() - self.start()) == true_val.spec_to_bytes(),
+            S::spec_from_bytes(self.view(wrpm).committed().subrange(absolute_addr - self.start(), absolute_addr + S::spec_size_of() - self.start())) == Some(true_val),
         ensures
             match result {
                 Ok(bytes) => {
@@ -626,33 +626,17 @@ impl WriteRestrictedPersistentMemorySubregion
                 self.is_writable_relative_addr(i),
         ensures
             self.inv(final(wrpm), perm),
-            self.view(final(wrpm)) == self.view(old(wrpm)).write(relative_addr as int, to_write.spec_to_bytes()),
+            ({
+                let bytes = self.view(final(wrpm)).flush().committed().subrange(relative_addr as int, relative_addr as int + S::spec_size_of());
+                &&& S::spec_from_bytes(bytes) == Some(*to_write)
+                &&& self.view(final(wrpm)) == self.view(old(wrpm)).write(relative_addr as int, bytes)
+            }),
     {
-        let ghost bytes = to_write.spec_to_bytes();
-        assert(bytes.len() == S::spec_size_of());
-        let ghost subregion_view = self.view(wrpm).write(relative_addr as int, bytes);
-        assert(forall |addr| #![trigger self.is_writable_absolute_addr_fn()(addr)]
-                   !self.is_writable_absolute_addr_fn()(addr) ==> !self.is_writable_relative_addr(addr - self.start()));
-        assert forall |i| #![trigger wrpm@.state[i]]
-                   relative_addr + self.start_ <= i < relative_addr + self.start_ + S::spec_size_of() implies
-                   wrpm@.state[i].outstanding_write.is_none() by {
-            assert(wrpm@.state[i] == self.view(wrpm).state[i - self.start()]);
+        assert forall |i: int| relative_addr + self.start() <= i < relative_addr + self.start() + S::spec_size_of()
+            implies #[trigger] self.is_writable_absolute_addr_fn()(i) by {
+            assert(self.is_writable_relative_addr(i - self.start()));
         }
-        assert forall |alt_crash_state| wrpm@.write(relative_addr + self.start_, bytes).can_crash_as(alt_crash_state)
-                   implies perm.check_permission(alt_crash_state) by {
-            let alt_region_view = wrpm@.write(relative_addr + self.start_, bytes);
-            assert(alt_region_view.len() == wrpm@.len());
-            assert forall |addr: int| {
-                       ||| 0 <= addr < self.start()
-                       ||| self.start() + self.len() <= addr < alt_region_view.len()
-                       ||| self.start() <= addr < self.end() && !self.is_writable_absolute_addr_fn()(addr)
-                   } implies self.initial_region_view().state[addr] == #[trigger] alt_region_view.state[addr] by {
-                assert(!(relative_addr + self.start_ <= addr < relative_addr + self.start_ + S::spec_size_of()));
-                assert(self.initial_region_view().state[addr] == wrpm@.state[addr]);
-            }
-        }
-        wrpm.serialize_and_write(relative_addr + self.start_, to_write, Tracked(perm));
-        assert(self.view(wrpm) =~= subregion_view);
+        self.serialize_and_write_absolute(wrpm, relative_addr + self.start_, to_write, Tracked(perm));
     }
 
     pub exec fn serialize_and_write_absolute<S, Perm, PMRegion>(
@@ -678,21 +662,25 @@ impl WriteRestrictedPersistentMemorySubregion
                 #[trigger] self.is_writable_absolute_addr_fn()(i),
         ensures
             self.inv(final(wrpm), perm),
-            self.view(final(wrpm)) == self.view(old(wrpm)).write(absolute_addr - self.start(),
-                                                                  to_write.spec_to_bytes()),
+            ({
+                let bytes = self.view(final(wrpm)).flush().committed().subrange(absolute_addr - self.start(), absolute_addr - self.start() + S::spec_size_of());
+                &&& S::spec_from_bytes(bytes) == Some(*to_write)
+                &&& self.view(final(wrpm)) == self.view(old(wrpm)).write(absolute_addr - self.start(), bytes)
+            }),
     {
-        let ghost bytes = to_write.spec_to_bytes();
-        // assert(bytes.len() == S::spec_size_of()) by {
-        //     S::lemma_auto_serialized_len();
-        // }
-        let ghost subregion_view = self.view(wrpm).write(absolute_addr - self.start(), bytes);
+        broadcast use pmcopy_axioms;
+        let ghost initial_view = self.view(wrpm);
         assert forall |i| #![trigger wrpm@.state[i]]
                    absolute_addr <= i < absolute_addr + S::spec_size_of() implies
                    wrpm@.state[i].outstanding_write.is_none() by {
             assert(wrpm@.state[i] == self.view(wrpm).state[i - self.start()]);
         }
         wrpm.serialize_and_write(absolute_addr, to_write, Tracked(perm));
-        assert(self.view(wrpm) =~= subregion_view);
+        let ghost bytes = wrpm@.flush().committed().subrange(
+            absolute_addr as int, absolute_addr + S::spec_size_of());
+        assert(self.view(wrpm) =~= initial_view.write(absolute_addr - self.start(), bytes));
+        assert(self.view(wrpm).flush().committed().subrange(
+            absolute_addr - self.start(), absolute_addr - self.start() + S::spec_size_of()) =~= bytes);
     }
 
     pub proof fn lemma_reveal_opaque_inv<Perm, PMRegion>(
@@ -1348,20 +1336,17 @@ impl WritablePersistentMemorySubregion
                 self.is_writable_relative_addr(i),
         ensures
             self.inv(final(pm)),
-            self.view(final(pm)) == self.view(old(pm)).write(relative_addr as int, to_write.spec_to_bytes()),
+            ({
+                let bytes = self.view(final(pm)).flush().committed().subrange(relative_addr as int, relative_addr as int + S::spec_size_of());
+                &&& S::spec_from_bytes(bytes) == Some(*to_write)
+                &&& self.view(final(pm)) == self.view(old(pm)).write(relative_addr as int, bytes)
+            }),
     {
-        let ghost bytes = to_write.spec_to_bytes();
-        assert(bytes.len() == S::spec_size_of());
-        let ghost subregion_view = self.view(pm).write(relative_addr as int, bytes);
-        assert(forall |addr| #![trigger self.is_writable_absolute_addr_fn()(addr)]
-                   !self.is_writable_absolute_addr_fn()(addr) ==> !self.is_writable_relative_addr(addr - self.start()));
-        assert forall |i| #![trigger pm@.state[i]]
-                   relative_addr + self.start_ <= i < relative_addr + self.start_ + S::spec_size_of() implies
-                   pm@.state[i].outstanding_write.is_none() by {
-            assert(pm@.state[i] == self.view(pm).state[i - self.start()]);
+        assert forall |i: int| relative_addr + self.start() <= i < relative_addr + self.start() + S::spec_size_of()
+            implies #[trigger] self.is_writable_absolute_addr_fn()(i) by {
+            assert(self.is_writable_relative_addr(i - self.start()));
         }
-        pm.serialize_and_write(relative_addr + self.start_, to_write);
-        assert(self.view(pm) =~= subregion_view);
+        self.serialize_and_write_absolute(pm, relative_addr + self.start_, to_write);
     }
 
     pub exec fn serialize_and_write_absolute<S, PMRegion>(
@@ -1385,21 +1370,25 @@ impl WritablePersistentMemorySubregion
                 #[trigger] self.is_writable_absolute_addr_fn()(i),
         ensures
             self.inv(final(pm)),
-            self.view(final(pm)) == self.view(old(pm)).write(absolute_addr - self.start(),
-                                                              to_write.spec_to_bytes()),
+            ({
+                let bytes = self.view(final(pm)).flush().committed().subrange(absolute_addr - self.start(), absolute_addr - self.start() + S::spec_size_of());
+                &&& S::spec_from_bytes(bytes) == Some(*to_write)
+                &&& self.view(final(pm)) == self.view(old(pm)).write(absolute_addr - self.start(), bytes)
+            }),
     {
-        let ghost bytes = to_write.spec_to_bytes();
-        // assert(bytes.len() == S::spec_size_of()) by {
-        //     S::lemma_auto_serialized_len();
-        // }
-        let ghost subregion_view = self.view(pm).write(absolute_addr - self.start(), bytes);
+        broadcast use pmcopy_axioms;
+        let ghost initial_view = self.view(pm);
         assert forall |i| #![trigger pm@.state[i]]
                    absolute_addr <= i < absolute_addr + S::spec_size_of() implies
                    pm@.state[i].outstanding_write.is_none() by {
             assert(pm@.state[i] == self.view(pm).state[i - self.start()]);
         }
         pm.serialize_and_write(absolute_addr, to_write);
-        assert(self.view(pm) =~= subregion_view);
+        let ghost bytes = pm@.flush().committed().subrange(
+            absolute_addr as int, absolute_addr + S::spec_size_of());
+        assert(self.view(pm) =~= initial_view.write(absolute_addr - self.start(), bytes));
+        assert(self.view(pm).flush().committed().subrange(
+            absolute_addr - self.start(), absolute_addr - self.start() + S::spec_size_of()) =~= bytes);
     }
 
     pub proof fn lemma_reveal_opaque_inv<PMRegion: PersistentMemoryRegion>(

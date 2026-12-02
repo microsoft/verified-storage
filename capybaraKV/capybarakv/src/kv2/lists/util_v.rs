@@ -18,7 +18,7 @@ pub(super) proof fn lemma_writing_element_and_next_effect_on_recovery<L>(
     s1: Seq<u8>,
     s5: Seq<u8>,
     row_addr: u64,
-    element: L,
+    element_bytes: Seq<u8>,
     next: u64,
     sm: ListTableStaticMetadata,
 )
@@ -29,13 +29,14 @@ pub(super) proof fn lemma_writing_element_and_next_effect_on_recovery<L>(
         0 < sm.start(),
         sm.end() <= s1.len(),
         sm.table.validate_row_addr(row_addr),
+        L::bytes_parseable(element_bytes),
         ({
-            let s2 = update_bytes(s1, row_addr + sm.row_element_start, element.spec_to_bytes());
+            let s2 = update_bytes(s1, row_addr + sm.row_element_start, element_bytes);
             let s3 = update_bytes(s2, row_addr + sm.row_element_crc_start,
-                                  spec_crc_bytes(element.spec_to_bytes()));
-            let s4 = update_bytes(s3, row_addr + sm.row_next_start, next.spec_to_bytes());
+                                  spec_crc_bytes(element_bytes));
+            let s4 = update_bytes(s3, row_addr + sm.row_next_start, vstd::bytes::spec_u64_to_le_bytes(next));
             s5 == update_bytes(s4, row_addr + sm.row_next_start + u64::spec_size_of(),
-                               spec_crc_bytes(next.spec_to_bytes()))
+                               spec_crc_bytes(vstd::bytes::spec_u64_to_le_bytes(next)))
         }),
     ensures
         forall|other_row_addr: u64| {
@@ -52,7 +53,7 @@ pub(super) proof fn lemma_writing_element_and_next_effect_on_recovery<L>(
                                          other_row_addr + sm.row_next_start + u64::spec_size_of())
         },
         recover_object::<L>(s5, row_addr + sm.row_element_start, row_addr + sm.row_element_crc_start)
-            == Some(element),
+            == Some(L::spec_from_bytes(element_bytes).unwrap()),
         recover_object::<u64>(s5, row_addr + sm.row_next_start, row_addr + sm.row_next_start + u64::spec_size_of())
             == Some(next),
 {
@@ -77,7 +78,7 @@ pub(super) proof fn lemma_writing_next_and_crc_together_effect_on_recovery<L>(
         sm.end() <= s1.len(),
         sm.table.validate_row_addr(row_addr),
         s2 == update_bytes(s1, row_addr + sm.row_next_start,
-                           next.spec_to_bytes() + spec_crc_bytes(next.spec_to_bytes())),
+                           vstd::bytes::spec_u64_to_le_bytes(next) + spec_crc_bytes(vstd::bytes::spec_u64_to_le_bytes(next))),
     ensures
         recover_object::<u64>(s2, row_addr + sm.row_next_start, row_addr + sm.row_next_start + u64::spec_size_of())
             == Some(next),
@@ -101,7 +102,7 @@ pub(super) proof fn lemma_writing_next_and_crc_together_effect_on_recovery<L>(
     broadcast use group_validate_row_addr;
 
     let next_addr = row_addr + sm.row_next_start;
-    let bytes_written = next.spec_to_bytes() + spec_crc_bytes(next.spec_to_bytes());
+    let bytes_written = vstd::bytes::spec_u64_to_le_bytes(next) + spec_crc_bytes(vstd::bytes::spec_u64_to_le_bytes(next));
     lemma_subrange_subrange(s2,
                             next_addr as int, next_addr + u64::spec_size_of() + u64::spec_size_of(),
                             next_addr as int, next_addr + u64::spec_size_of());
@@ -109,9 +110,9 @@ pub(super) proof fn lemma_writing_next_and_crc_together_effect_on_recovery<L>(
                             next_addr as int, next_addr + u64::spec_size_of() + u64::spec_size_of(),
                             next_addr + u64::spec_size_of(),
                             next_addr + u64::spec_size_of() + u64::spec_size_of());
-    assert(bytes_written.subrange(0, u64::spec_size_of() as int) =~= next.spec_to_bytes());
+    assert(bytes_written.subrange(0, u64::spec_size_of() as int) =~= vstd::bytes::spec_u64_to_le_bytes(next));
     assert(bytes_written.subrange(u64::spec_size_of() as int, (u64::spec_size_of() + u64::spec_size_of()) as int)
-           =~= spec_crc_bytes(next.spec_to_bytes()));
+           =~= spec_crc_bytes(vstd::bytes::spec_u64_to_le_bytes(next)));
     assert(recover_object::<u64>(s2, next_addr, next_addr + u64::spec_size_of()) =~= Some(next));
 }
 

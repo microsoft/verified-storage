@@ -189,12 +189,12 @@ impl PersistentMemoryRegion for FileBackedPersistentMemoryRegion {
 
         let ghost addrs = Seq::new(S::spec_size_of() as nat, |i: int| addr + i);
         let ghost true_bytes = self@.committed().subrange(addr as int, addr + S::spec_size_of());
-        let ghost true_val = S::spec_from_bytes(true_bytes);
+
         let mut maybe_corrupted_val = MaybeCorruptedBytes::new();
 
         maybe_corrupted_val.copy_from_slice(
             pm_slice,
-            Ghost(true_val),
+            Ghost(true_bytes),
             Ghost(addrs),
             Ghost(self.constants().impervious_to_corruption),
         );
@@ -224,6 +224,7 @@ impl PersistentMemoryRegion for FileBackedPersistentMemoryRegion {
     #[verifier::external_body]
     #[allow(unused_variables)]
     fn serialize_and_write<S>(&mut self, addr: u64, to_write: &S) where S: PmCopy + Sized {
+        // TODO: Eliminate UB from copying potentially uninitialized padding.
         let addr = addr + self.section.offset as u64;
         let num_bytes: usize = S::size_of() as usize;
 

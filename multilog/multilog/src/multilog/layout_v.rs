@@ -162,7 +162,7 @@ verus! {
     pub open spec fn deserialize_global_metadata(mem: Seq<u8>) -> GlobalMetadata
     {
         let bytes = extract_global_metadata(mem);
-        GlobalMetadata::spec_from_bytes(bytes)
+        GlobalMetadata::spec_from_bytes(bytes).unwrap()
     }
 
     // This function extracts the CRC of the global metadata from the
@@ -175,7 +175,7 @@ verus! {
     pub open spec fn deserialize_global_crc(mem: Seq<u8>) -> u64
     {
         let bytes = extract_global_crc(mem);
-        u64::spec_from_bytes(bytes)
+        u64::spec_from_bytes(bytes).unwrap()
     }
 
     // This function extracts the bytes encoding region metadata
@@ -188,7 +188,7 @@ verus! {
     pub open spec fn deserialize_region_metadata(mem: Seq<u8>) -> RegionMetadata
     {
         let bytes = extract_region_metadata(mem);
-        RegionMetadata::spec_from_bytes(bytes)
+        RegionMetadata::spec_from_bytes(bytes).unwrap()
     }
 
     // This function extracts the CRC of the region metadata from the
@@ -201,7 +201,7 @@ verus! {
     pub open spec fn deserialize_region_crc(mem: Seq<u8>) -> u64
     {
         let bytes = extract_region_crc(mem);
-        u64::spec_from_bytes(bytes)
+        u64::spec_from_bytes(bytes).unwrap()
     }
 
     // This function extracts the bytes encoding the log metadata's
@@ -237,7 +237,7 @@ verus! {
     pub open spec fn deserialize_log_cdb(mem: Seq<u8>) -> u64
     {
         let bytes = extract_log_cdb(mem);
-        u64::spec_from_bytes(bytes)
+        u64::spec_from_bytes(bytes).unwrap()
     }
 
     pub open spec fn deserialize_and_check_log_cdb(mem: Seq<u8>) -> Option<bool>
@@ -283,7 +283,7 @@ verus! {
     pub open spec fn deserialize_log_metadata(mem: Seq<u8>, cdb: bool) -> LogMetadata
     {
         let bytes = extract_log_metadata(mem, cdb);
-        LogMetadata::spec_from_bytes(bytes)
+        LogMetadata::spec_from_bytes(bytes).unwrap()
     }
 
     // This function extracts the CRC of the log metadata from the
@@ -300,7 +300,7 @@ verus! {
     pub open spec fn deserialize_log_crc(mem: Seq<u8>, cdb: bool) -> u64
     {
         let bytes = extract_log_crc(mem, cdb);
-        u64::spec_from_bytes(bytes)
+        u64::spec_from_bytes(bytes).unwrap()
     }
 
     // This function returns the 4-byte unsigned integer (i.e., u32)
@@ -494,7 +494,7 @@ verus! {
         else {
             let global_metadata = deserialize_global_metadata(mem);
             let global_crc = deserialize_global_crc(mem);
-            if global_crc != global_metadata.spec_crc() {
+            if global_crc != spec_crc_u64(extract_global_metadata(mem)) {
                 // To be valid, the global metadata CRC has to be a valid CRC of the global metadata
                 // encoded as bytes.
                 None
@@ -518,7 +518,7 @@ verus! {
                     else {
                         let region_metadata = deserialize_region_metadata(mem);
                         let region_crc = deserialize_region_crc(mem);
-                        if region_crc != region_metadata.spec_crc() {
+                        if region_crc != spec_crc_u64(extract_region_metadata(mem)) {
                             // To be valid, the region metadata CRC has to be a valid CRC of the region
                             // metadata encoded as bytes.
                             None
@@ -541,7 +541,7 @@ verus! {
                             else {
                                 let log_metadata = deserialize_log_metadata(mem, cdb);
                                 let log_crc = deserialize_log_crc(mem, cdb);
-                                if log_crc != log_metadata.spec_crc() {
+                                if log_crc != spec_crc_u64(extract_log_metadata(mem, cdb)) {
                                     // To be valid, the log metadata CRC has to be a valid CRC of the
                                     // log metadata encoded as bytes. (This only applies to the
                                     // "active" log metadata, i.e., the log metadata
@@ -635,7 +635,7 @@ verus! {
         else {
             let global_metadata = deserialize_global_metadata(mem);
             let global_crc = deserialize_global_crc(mem);
-            if global_crc != global_metadata.spec_crc() {
+            if global_crc != spec_crc_u64(extract_global_metadata(mem)) {
                 // To be valid, the global metadata CRC has to be a valid CRC of the global metadata
                 // encoded as bytes.
                 None

@@ -41,9 +41,10 @@ use std::mem::MaybeUninit;
 verus! {
     pub broadcast group pmcopy_axioms {
         axiom_bytes_len,
-        axiom_to_from_bytes,
-        axiom_u64_to_le_bytes,
+        lemma_u64_bytes_parseable,
+        lemma_u64_bytes_unique,
         axiom_u64_from_le_bytes,
+        lemma_u64_to_le_bytes,
     }
 
     // PmCopy provides functions to help reason about copying data to and from persistent memory.
@@ -71,130 +72,91 @@ verus! {
     // PmCopyHelper is a subtrait of PmCopy that exists to provide a blanket
     // implementation of these methods for all PmCopy objects. 
     pub trait PmCopyHelper : PmCopy {
-        // `spec_to_bytes` is an uninterpreted method that returns a byte
-        // representation of `self`. 
-        spec fn spec_to_bytes(self) -> Seq<u8>;
+        // Several byte sequences may decode to the same value because padding
+        // is not part of the value. Only parseable sequences may be decoded.
+        spec fn spec_from_bytes(bytes: Seq<u8>) -> Option<Self>;
 
-        // `spec_from_bytes` is the inverse of spec_to_bytes. It only returns
-        // valid instances of T, because only valid instances of T can be
-        // converted to bytes using `spec_to_bytes`. Its relationship 
-        // to `spec_to_bytes` is axiomatized by `axiom_to_from_bytes`.
-        spec fn spec_from_bytes(bytes: Seq<u8>) -> Self;
+        open spec fn bytes_parseable(bytes: Seq<u8>) -> bool
+        {
+            Self::spec_from_bytes(bytes).is_some()
+        }
 
-        spec fn bytes_parseable(bytes: Seq<u8>) -> bool;
-
-        // `spec_crc` returns the CRC of the given value as a u64. 
-        spec fn spec_crc(self) -> u64;
-
-        // This method returns a reference to self as an immutable slice of bytes.
-        // This is useful when doing operations like appending to a log where we 
-        // need to have a runtime byte representation of the value to pass 
-        // to another function.
-        exec fn as_byte_slice(&self) -> (out: &[u8])
+        // Copies one representation into owned storage; no raw slice escapes.
+        exec fn copy_to_bytes(&self) -> (out: Vec<u8>)
             ensures 
-                out@ == self.spec_to_bytes();
-
-        exec fn as_signed_byte_slice(&self) -> (out: &[i8])
-            ensures 
-                forall |i: int| #![auto] 0 <= i < out@.len() ==> out[i] as u8 == self.spec_to_bytes()[i]
-        ;                // out@ == self.spec_to_bytes();
-        // // This function consumse self and returns it as a vector of bytes.
-        // // This is mainly useful in the YCSB FFI layer to interop with Java.
-        // // 
-        // exec fn as_byte_vec(self) -> (out: Vec<u8>)
-        //     ensures 
-        //         out@ == self.spec_to_bytes();
+                out@.len() == Self::spec_size_of(),
+                Self::spec_from_bytes(out@) == Some(*self);
 
     }
 
     impl<T> PmCopyHelper for T where T: PmCopy {
-        uninterp spec fn spec_to_bytes(self) -> Seq<u8>;
-
-        // The definition is closed because no one should need to reason about it,
-        // thanks to `axiom_to_from_bytes`.
-        closed spec fn spec_from_bytes(bytes: Seq<u8>) -> Self
-        {
-            // If the bytes represent some valid `Self`, pick such a `Self`.
-            // Otherwise, pick an arbitrary `Self`. (That's how `choose` works.)
-            choose |x: T| x.spec_to_bytes() == bytes
-        }
-
-        open spec fn spec_crc(self) -> u64 {
-            spec_crc_u64(self.spec_to_bytes())
-        }
-
-        open spec fn bytes_parseable(bytes: Seq<u8>) -> bool
-        {
-            Self::spec_from_bytes(bytes).spec_to_bytes() == bytes
-        }
+        uninterp spec fn spec_from_bytes(bytes: Seq<u8>) -> Option<Self>;
 
         #[verifier::external_body]
-        exec fn as_byte_slice(&self) -> (out: &[u8])
+        exec fn copy_to_bytes(&self) -> (out: Vec<u8>)
         {
-            let ptr = self as *const Self;
-            // SAFETY: `ptr` is valid for Self::size_of() bytes because it was obtained by casting a valid
-            // &Self that was allocated by Rust. It is also allocated as a single object and properly 
-            // aligned for the same reason. The borrow checker ensures that Self will not be modified
-            // until the returned slice goes out of scope. Self has a valid size (i.e., <= isize::MAX)
-            // so the total number of bytes in the slice is also <= isize::MAX.
-            unsafe { core::slice::from_raw_parts(ptr as *const u8, Self::size_of() as usize) }
+            // TODO: Eliminate UB from reading potentially uninitialized padding.
+            // Keep the raw slice local and copy it before returning to verified code.
+            let ptr = self as *const Self as *const u8;
+            let bytes = unsafe { core::slice::from_raw_parts(ptr, Self::size_of() as usize) };
+            bytes.to_vec()
         }
 
-        #[verifier::external_body]
-        exec fn as_signed_byte_slice(&self) -> (out: &[i8])
-        {
-            let ptr = self as *const Self;
-            // SAFETY: `ptr` is valid for Self::size_of() bytes because it was obtained by casting a valid
-            // &Self that was allocated by Rust. It is also allocated as a single object and properly 
-            // aligned for the same reason. The borrow checker ensures that Self will not be modified
-            // until the returned slice goes out of scope. Self has a valid size (i.e., <= isize::MAX)
-            // so the total number of bytes in the slice is also <= isize::MAX.
-            unsafe { core::slice::from_raw_parts(ptr as *const i8, Self::size_of() as usize) }
-        }
     }
 
     // The following axioms are brodcast in the `pmcopy_axioms`
     // group. 
 
-    // `axiom_bytes_len` axiomatizes the fact that a byte 
-    // representation of some PmCopy value S has size
-    // S::spec_size_of(). Since `spec_to_bytes` is uninterpreted,
-    // we cannot prove that this is true; the PmSized macro helps
-    // us check that this is the case, but that macro still must 
-    // be audited to ensure that S::spec_size_of() and the runtime 
-    // size_of functions return the same value.
-    pub broadcast proof fn axiom_bytes_len<S: PmCopy>(s: S)
+    // Parseable representations have the runtime size checked by PmSized.
+    pub broadcast proof fn axiom_bytes_len<S: PmCopy>(bytes: Seq<u8>)
+        requires
+            #[trigger] S::spec_from_bytes(bytes) is Some,
         ensures 
-            #[trigger] s.spec_to_bytes().len() == S::spec_size_of()
+            bytes.len() == S::spec_size_of()
     {
         admit();
     }
 
-    // `axiom_to_from_bytes` axiomatizes the fact that converting any
-    // PmCopy value `s` to bytes and back results in the original value. 
-    // This axiom has no preconditions because `s` is necessarily
-    // a valid instance of its type.
-    pub broadcast proof fn axiom_to_from_bytes<S: PmCopy>(s: S)
-        ensures 
-            s == #[trigger] S::spec_from_bytes(s.spec_to_bytes())
+    pub broadcast proof fn lemma_u64_bytes_parseable(bytes: Seq<u8>)
+        ensures
+            #[trigger] u64::bytes_parseable(bytes) <==> bytes.len() == 8,
     {
-        admit();
+        if bytes.len() == 8 {
+            axiom_u64_from_le_bytes(bytes);
+        }
+        if u64::bytes_parseable(bytes) {
+            axiom_bytes_len::<u64>(bytes);
+        }
     }
 
-    pub broadcast proof fn axiom_u64_to_le_bytes(v: u64)
+    // Unlike padded structs, u64 has a unique byte representation.
+    pub broadcast proof fn lemma_u64_bytes_unique(bytes: Seq<u8>)
+        requires
+            bytes.len() == 8,
         ensures 
-            v.spec_to_bytes() == #[trigger] spec_u64_to_le_bytes(v)
+            spec_u64_to_le_bytes((#[trigger] u64::spec_from_bytes(bytes)).unwrap()) == bytes,
     {
-        admit();
+        axiom_u64_from_le_bytes(bytes);
+        lemma_auto_spec_u64_to_from_le_bytes();
     }
 
     pub broadcast proof fn axiom_u64_from_le_bytes(s: Seq<u8>)
         requires
             s.len() == 8
         ensures 
-            u64::spec_from_bytes(s) == #[trigger] spec_u64_from_le_bytes(s)
+            u64::spec_from_bytes(s) == Some(#[trigger] spec_u64_from_le_bytes(s))
     {
         admit();
+    }
+
+    pub broadcast proof fn lemma_u64_to_le_bytes(value: u64)
+        ensures
+            #[trigger] spec_u64_to_le_bytes(value).len() == 8,
+            u64::spec_from_bytes(spec_u64_to_le_bytes(value)) == Some(value),
+            u64::bytes_parseable(spec_u64_to_le_bytes(value)),
+    {
+        lemma_auto_spec_u64_to_from_le_bytes();
+        axiom_u64_from_le_bytes(spec_u64_to_le_bytes(value));
     }
 
     // u64 must implement PmCopy for CRC management
@@ -235,25 +197,26 @@ verus! {
         }
 
         // The view of a `MaybeCorruptedBytes<S>` is a sequence of bytes.
-        // This spec fn is uninterpreted; its relationship to S's `spec_to_bytes`
+        // This spec fn is uninterpreted; its relationship to S's `spec_from_bytes`
         // is established in the postconditions of other `MaybeCorruptedBytes`
         // methods.
         pub uninterp spec fn view(self) -> Seq<u8>;
 
         // `copy_from_slice` copies bytes from a location on PM to a 
         // `MaybeCorruptedBytes<S>`. The precondition requires that we 
-        // have previously initialized the PM bytes as a valid S `true_val`,
+        // have previously initialized the PM bytes as a valid representation `true_bytes`,
         // but not that the bytes are uncorrupted. 
         #[verifier::external_body]
         pub exec fn copy_from_slice(
             &mut self, 
             bytes: &[u8], 
-            Ghost(true_val): Ghost<S>,
+            Ghost(true_bytes): Ghost<Seq<u8>>,
             Ghost(addrs): Ghost<Seq<int>>,
             Ghost(pmc): Ghost<PersistentMemoryConstants>
         )
             requires 
-                pmc.maybe_corrupted(bytes@, true_val.spec_to_bytes(), addrs),
+                S::bytes_parseable(true_bytes),
+                pmc.maybe_corrupted(bytes@, true_bytes, addrs),
                 bytes@.len() == S::spec_size_of(),
             ensures 
                 final(self)@ == bytes@
@@ -310,7 +273,7 @@ verus! {
         #[verifier::external_body]
         pub exec fn extract_init_val(self, Ghost(true_val): Ghost<S>) -> (out: Box<S>)
             requires 
-                self@ == true_val.spec_to_bytes()
+                S::spec_from_bytes(self@) == Some(true_val),
             ensures 
                 *out == true_val
         {
@@ -340,13 +303,11 @@ verus! {
         ) -> (out: Box<u64>)
             requires 
                 pmc.maybe_corrupted(self@, true_bytes, addrs),
-                ({
-                    let true_val = u64::spec_from_bytes(true_bytes);
-                    ||| true_val == CDB_TRUE
-                    ||| true_val == CDB_FALSE
-                }),
+                u64::spec_from_bytes(true_bytes) == Some(CDB_TRUE) ||
+                    u64::spec_from_bytes(true_bytes) == Some(CDB_FALSE),
             ensures 
-                out.spec_to_bytes() == self@
+                u64::spec_from_bytes(self@) == Some(*out),
+                self@.len() == u64::spec_size_of(),
         {
             // SAFETY: there are not invalid u64 values, so it is safe to assume that any value we read
             // from a CDB location can be treated as initialized. This function makes no promises about 

@@ -30,6 +30,17 @@ use vstd::slice::*;
 
 verus! {
 
+    proof fn test_recovery_rejects_invalid_encoding(mems: Seq<Seq<u8>>, multilog_id: u128, cdb: bool)
+        requires
+            mems.len() > 0,
+            deserialize_and_check_log_cdb(mems[0]) == Some(cdb),
+            LogMetadata::spec_from_bytes(extract_log_metadata(mems[0], cdb)) == None,
+        ensures
+            UntrustedMultiLogImpl::recover(mems, multilog_id) == None,
+    {
+        assert(log_index_trigger(0));
+    }
+
     // This structure, `LogInfo`, is used by `UntrustedMultiLogImpl`
     // to store information about a single log. Its fields are:
     //
@@ -705,7 +716,7 @@ verus! {
             // Next, compute the new encoded CDB to write.
 
             let new_cdb = if self.cdb { CDB_FALSE } else { CDB_TRUE };
-            let ghost new_cdb_bytes = new_cdb.spec_to_bytes();
+            let ghost new_cdb_bytes = spec_u64_to_le_bytes(new_cdb);
 
             // Show that after writing and flushing, the CDB will be !self.cdb
 
@@ -964,10 +975,12 @@ verus! {
                     _padding: 0,
                     log_length: info.log_length
                 };
-                let log_crc = calculate_crc(&log_metadata);
+                let log_metadata_slice_owned = log_metadata.copy_to_bytes();
+                let log_metadata_slice = log_metadata_slice_owned.as_slice();
+                let log_crc = calculate_crc_bytes(log_metadata_slice);
 
-                let ghost log_metadata_bytes = log_metadata.spec_to_bytes();
-                let ghost log_crc_bytes = log_crc.spec_to_bytes();
+                let ghost log_metadata_bytes = log_metadata_slice@;
+                let ghost log_crc_bytes = spec_u64_to_le_bytes(log_crc);
 
                 // Prove that updating the inactive metadata+CRC maintains
                 // all invariants that held before. We prove this separately
@@ -1012,7 +1025,7 @@ verus! {
                 // Write the new metadata to the inactive header (without the CRC)
                 let ghost old_wrpm_regions = wrpm_regions@;
                 
-                wrpm_regions.serialize_and_write(current_log as usize, unused_metadata_pos, &log_metadata,
+                wrpm_regions.write(current_log as usize, unused_metadata_pos, log_metadata_slice,
                                                  Tracked(perm));
 
                 // Now prove that the CRC is safe to update as well, and write it.
@@ -1070,7 +1083,7 @@ verus! {
                 assert(wrpm_regions@.flush().committed()[cur].subrange(
                            unused_metadata_pos as int,
                            unused_metadata_pos + LogMetadata::spec_size_of()
-                       ) == log_metadata.spec_to_bytes());
+                       ) == log_metadata_slice@);
             }
         }
 

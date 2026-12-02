@@ -331,11 +331,11 @@ where
             assert(entries_bytes_slice@.subrange(start as int, (start + u64_size) as int) ==
                    extract_section(entries_bytes@.skip(start as int), 0, u64::spec_size_of()));
             assert(addr == u64::spec_from_bytes(extract_section(entries_bytes@.skip(start as int),
-                                                                0, u64::spec_size_of())));
+                                                                0, u64::spec_size_of())).unwrap());
             assert(entries_bytes_slice@.subrange((start + u64_size) as int, (start + u64_size + u64_size) as int) ==
                    extract_section(entries_bytes@.skip(start as int), u64::spec_size_of() as int, u64::spec_size_of()));
             assert(len == u64::spec_from_bytes(extract_section(entries_bytes@.skip(start as int),
-                                                               u64::spec_size_of() as int, u64::spec_size_of())));
+                                                               u64::spec_size_of() as int, u64::spec_size_of())).unwrap());
             assert(start + twice_u64_size + len as usize <= end);
             let bytes_to_write = slice_subrange(entries_bytes_slice, start + twice_u64_size,
                                                 start + twice_u64_size + len as usize);
@@ -398,12 +398,12 @@ where
     {
         let new_cdb: u64 = CDB_FALSE;
         let ghost new_state = update_bytes(powerpm@.durable_state, sm.committed_cdb_start as int,
-            new_cdb.spec_to_bytes());
+            vstd::bytes::spec_u64_to_le_bytes(new_cdb));
         proof {
             broadcast use pmcopy_axioms;
             broadcast use group_update_bytes_effect;
             assert(sm.committed_cdb_start as int % const_persistence_chunk_size() == 0);
-            assert(new_cdb.spec_to_bytes().len() == const_persistence_chunk_size()); // uses pmcopy_axioms
+            assert(vstd::bytes::spec_u64_to_le_bytes(new_cdb).len() == const_persistence_chunk_size()); // uses pmcopy_axioms
             assert(spec_recovery_equivalent_for_app(powerpm@.durable_state, powerpm@.durable_state));
             assert(perm_factory.permits(powerpm@.durable_state, powerpm@.durable_state));
             assert(recover_version_metadata(new_state) == Some(vm));

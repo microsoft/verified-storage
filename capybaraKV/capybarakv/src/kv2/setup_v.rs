@@ -1,4 +1,5 @@
 #![allow(unused_imports)]
+use crate::pmem::crc_t::serialize_and_write_with_crc;
 use vstd::prelude::*;
 
 use crate::common::align_v::*;
@@ -117,10 +118,7 @@ where
         reveal(recover_static_metadata);
     
         let sm_addr = jc.app_area_start;
-        let sm_crc_addr = jc.app_area_start + size_of::<KvStaticMetadata>() as u64;
-        let sm_crc = calculate_crc(sm);
-        pm.serialize_and_write(sm_addr, sm);
-        pm.serialize_and_write(sm_crc_addr, &sm_crc);
+        serialize_and_write_with_crc(pm, sm_addr, sm);
         assert(recover_static_metadata::<K, I, L>(pm@.read_state, *jc) =~= Some(*sm));
     }
     

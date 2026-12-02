@@ -275,10 +275,9 @@ impl PersistentMemoryRegion for FileBackedPersistentMemoryRegion
         let pm_slice = self.get_slice_at_offset(addr, S::size_of() as u64)?;
         let ghost addrs = Seq::new(S::spec_size_of() as nat, |i: int| addr + i);
         let ghost true_bytes = self@.read_state.subrange(addr as int, addr + S::spec_size_of());
-        let ghost true_val = S::spec_from_bytes(true_bytes);
         let mut maybe_corrupted_val = MaybeCorruptedBytes::new();
 
-        maybe_corrupted_val.copy_from_slice(pm_slice, Ghost(true_val), Ghost(addrs),
+        maybe_corrupted_val.copy_from_slice(pm_slice, Ghost(true_bytes), Ghost(addrs),
                                             Ghost(self.constants()));
         
         Ok(maybe_corrupted_val)
@@ -331,6 +330,7 @@ impl PersistentMemoryRegion for FileBackedPersistentMemoryRegion
         where
             S: PmCopy + Sized
     {
+        // TODO: Eliminate UB from copying potentially uninitialized padding.
         let num_bytes: usize = S::size_of() as usize;
 
         // SAFETY: The `offset` method is safe as long as both the start

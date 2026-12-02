@@ -22,6 +22,8 @@ use vstd::slice::*;
 
 verus! {
 
+    broadcast use pmcopy_axioms;
+
     // This exported function reads the corruption-detecting boolean
     // and returns it.
     //
@@ -171,8 +173,7 @@ verus! {
 
         assert(metadata_types_set_in_region(mem, cdb));
 
-        let ghost true_global_metadata = GlobalMetadata::spec_from_bytes(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_METADATA as nat, GlobalMetadata::spec_size_of()));
-        let ghost true_crc = u64::spec_from_bytes(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_CRC as nat, u64::spec_size_of()));
+        let ghost true_global_metadata = GlobalMetadata::spec_from_bytes(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_METADATA as nat, GlobalMetadata::spec_size_of())).unwrap();
 
         let ghost metadata_addrs = Seq::new(GlobalMetadata::spec_size_of() as nat, |i: int| ABSOLUTE_POS_OF_GLOBAL_METADATA + i);
         let ghost crc_addrs = Seq::new(u64::spec_size_of() as nat, |i: int| ABSOLUTE_POS_OF_GLOBAL_CRC + i);
@@ -196,7 +197,10 @@ verus! {
             }
         };
 
-        assert(true_global_metadata.spec_to_bytes() == true_bytes && true_crc.spec_to_bytes() == true_crc_bytes);
+        assert(extract_global_metadata(mem) =~= true_bytes);
+        assert(extract_global_crc(mem) =~= true_crc_bytes);
+        assert(GlobalMetadata::spec_from_bytes(true_bytes) == Some(true_global_metadata));
+        assert(true_crc_bytes == spec_crc_bytes(true_bytes));
 
         if !check_crc(global_metadata.as_slice(), global_crc.as_slice(),
                       Ghost(mem), Ghost(pm_regions.constants().impervious_to_corruption),
@@ -207,9 +211,7 @@ verus! {
         
         let ghost true_bytes = Seq::new(metadata_addrs.len(), |i: int| mem[metadata_addrs[i] as int]);
         let global_metadata = global_metadata.extract_init_val(
-            Ghost(true_global_metadata), 
-            Ghost(true_bytes),
-            Ghost(pm_regions.constants().impervious_to_corruption)
+            Ghost(true_global_metadata)
         );
 
         // Check the global metadata for validity. If it isn't valid,
@@ -244,10 +246,7 @@ verus! {
 
         let ghost true_region_metadata = RegionMetadata::spec_from_bytes(
             extract_bytes(mem, ABSOLUTE_POS_OF_REGION_METADATA as nat, RegionMetadata::spec_size_of())
-        );
-        let ghost true_crc = u64::spec_from_bytes(
-            extract_bytes(mem, ABSOLUTE_POS_OF_REGION_CRC as nat, u64::spec_size_of())
-        );
+        ).unwrap();
 
         let region_metadata = match pm_regions.read_aligned::<RegionMetadata>(which_log as usize,
                                                                               ABSOLUTE_POS_OF_REGION_METADATA) {
@@ -267,7 +266,10 @@ verus! {
 
         let ghost true_bytes = Seq::new(metadata_addrs.len(), |i: int| mem[metadata_addrs[i] as int]);
         let ghost true_crc_bytes = Seq::new(crc_addrs.len(), |i: int| mem[crc_addrs[i] as int]);
-        assert(true_region_metadata.spec_to_bytes() == true_bytes && true_crc.spec_to_bytes() == true_crc_bytes);
+        assert(extract_region_metadata(mem) =~= true_bytes);
+        assert(extract_region_crc(mem) =~= true_crc_bytes);
+        assert(RegionMetadata::spec_from_bytes(true_bytes) == Some(true_region_metadata));
+        assert(true_crc_bytes == spec_crc_bytes(true_bytes));
 
         if !check_crc(region_metadata.as_slice(), region_crc.as_slice(),
                       Ghost(mem), Ghost(pm_regions.constants().impervious_to_corruption),
@@ -278,9 +280,7 @@ verus! {
 
         let ghost true_bytes = Seq::new(metadata_addrs.len(), |i: int| mem[metadata_addrs[i] as int]);
         let region_metadata = region_metadata.extract_init_val(
-            Ghost(true_region_metadata), 
-            Ghost(true_bytes),
-            Ghost(pm_regions.constants().impervious_to_corruption)
+            Ghost(true_region_metadata)
         );
 
         // Check the region metadata for validity. If it isn't valid,
@@ -340,9 +340,7 @@ verus! {
         assert(log_metadata_pos == get_log_metadata_pos(cdb));
 
         let ghost true_log_metadata = LogMetadata::spec_from_bytes(extract_bytes(mem, log_metadata_pos as nat,
-                                                                                 LogMetadata::spec_size_of()));
-        let ghost true_crc = u64::spec_from_bytes(extract_bytes(mem, log_metadata_pos as nat + LogMetadata::spec_size_of(),
-                                                                u64::spec_size_of()));
+                                                                                 LogMetadata::spec_size_of())).unwrap();
 
         let ghost log_metadata_addrs = Seq::new(LogMetadata::spec_size_of() as nat, |i: int| log_metadata_pos + i);
         let ghost crc_addrs = Seq::new(u64::spec_size_of() as nat, |i: int| log_crc_pos + i);
@@ -366,7 +364,10 @@ verus! {
             }
         };
 
-        assert(true_log_metadata.spec_to_bytes() == true_bytes && true_crc.spec_to_bytes() == true_crc_bytes);
+        assert(extract_log_metadata(mem, cdb) =~= true_bytes);
+        assert(extract_log_crc(mem, cdb) =~= true_crc_bytes);
+        assert(LogMetadata::spec_from_bytes(true_bytes) == Some(true_log_metadata));
+        assert(true_crc_bytes == spec_crc_bytes(true_bytes));
         if !check_crc(log_metadata.as_slice(), log_crc.as_slice(), Ghost(mem),
                       Ghost(pm_regions.constants().impervious_to_corruption),
                                     Ghost(log_metadata_addrs), Ghost(crc_addrs)) {
@@ -375,9 +376,7 @@ verus! {
 
         let ghost true_bytes = Seq::new(log_metadata_addrs.len(), |i: int| mem[log_metadata_addrs[i] as int]);
         let log_metadata = log_metadata.extract_init_val(
-            Ghost(true_log_metadata), 
-            Ghost(true_bytes),
-            Ghost(pm_regions.constants().impervious_to_corruption)
+            Ghost(true_log_metadata)
         );
 
         // Check the log metadata for validity. If it isn't valid,

@@ -30,6 +30,8 @@ pub uninterp spec fn default_hash_of_key<K: Hash>(k: K) -> u64;
 
 #[verifier::external_body]
 pub exec fn hash_key<K: Hash>(k: &K) -> (result: u64)
+    requires
+        vstd::std_specs::hash::obeys_key_model::<K>(),
     ensures
         result == default_hash_of_key(*k)
 {

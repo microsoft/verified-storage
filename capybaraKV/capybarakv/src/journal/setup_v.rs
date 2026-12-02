@@ -1,3 +1,4 @@
+use crate::pmem::crc_t::serialize_and_write_with_crc;
 use vstd::prelude::*;
 use crate::pmem::pmcopy_t::*;
 use crate::pmem::pmemspec_t::*;
@@ -12,6 +13,23 @@ use super::spec_v::*;
 use vstd::arithmetic::overflow::CheckedU64;
 
 verus! {
+
+proof fn lemma_metadata_crc_is_contiguous()
+    ensures
+        spec_journal_version_metadata_crc_start() == spec_journal_version_metadata_end(),
+        spec_journal_static_metadata_crc_start() == spec_journal_static_metadata_end(),
+{
+    reveal(spec_padding_needed);
+    assert(is_aligned(JournalVersionMetadata::spec_size_of() as int, u64::spec_align_of() as int)) by (compute);
+    assert(JournalStaticMetadata::spec_align_of() == 16) by (compute);
+    assert(is_aligned(JournalStaticMetadata::spec_size_of() as int, u64::spec_align_of() as int)) by (compute);
+    lemma_aligned_address_needs_no_padding(
+        spec_journal_version_metadata_end(), u64::spec_align_of() as int);
+    lemma_space_needed_for_alignment_works(
+        spec_journal_version_metadata_crc_end(), JournalStaticMetadata::spec_align_of() as int);
+    lemma_aligned_address_needs_no_padding(
+        spec_journal_static_metadata_end(), u64::spec_align_of() as int);
+}
 
 #[verifier::ext_equal]
 struct AddressesForSetup
@@ -155,7 +173,9 @@ where
         jc: JournalConstants,
         addrs: AddressesForSetup,
         vm: JournalVersionMetadata,
-        sm: JournalStaticMetadata
+        sm: JournalStaticMetadata,
+        vm_bytes: Seq<u8>,
+        sm_bytes: Seq<u8>,
     )
         requires
             addrs.valid(jc.journal_capacity),
@@ -173,18 +193,20 @@ where
             sm.app_area_start == jc.app_area_start,
             sm.app_area_end == jc.app_area_end,
             sm.app_area_end == bytes.len(),
+            JournalVersionMetadata::spec_from_bytes(vm_bytes) == Some(vm),
+            JournalStaticMetadata::spec_from_bytes(sm_bytes) == Some(sm),
             ({
                 &&& bytes.subrange(spec_journal_version_metadata_start(),
-                                  spec_journal_version_metadata_end()) == vm.spec_to_bytes()
+                                  spec_journal_version_metadata_end()) == vm_bytes
                 &&& bytes.subrange(spec_journal_version_metadata_crc_start(),
                                   spec_journal_version_metadata_crc_end())
-                        == spec_crc_bytes(vm.spec_to_bytes())
+                        == spec_crc_bytes(vm_bytes)
                 &&& bytes.subrange(spec_journal_static_metadata_start(), spec_journal_static_metadata_end())
-                        == sm.spec_to_bytes()
+                        == sm_bytes
                 &&& bytes.subrange(spec_journal_static_metadata_crc_start(), spec_journal_static_metadata_crc_end())
-                        == spec_crc_bytes(sm.spec_to_bytes())
+                        == spec_crc_bytes(sm_bytes)
                 &&& extract_section(bytes, sm.committed_cdb_start as int, u64::spec_size_of())
-                    == u64::spec_to_bytes(CDB_FALSE)
+                    == vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE)
             }),
         ensures ({
             &&& recover_journal(bytes) matches Some(j)
@@ -229,6 +251,7 @@ where
                 Err(_) => false,
             }
     {
+        reveal(spec_padding_needed);
         if jc.app_area_start > jc.app_area_end {
             return Err(JournalError::InvalidSetupParameters);
         }
@@ -256,6 +279,7 @@ where
             assert(pm@.valid()) by { pm.lemma_inv_implies_view_valid(); }
             broadcast use pmcopy_axioms;
             assert(addrs.valid(jc.journal_capacity));
+            lemma_metadata_crc_is_contiguous();
         }
     
         // We now know we have enough space, and we know the addresses to store things.
@@ -266,9 +290,10 @@ where
             program_guid: JOURNAL_PROGRAM_GUID,
             version_number: JOURNAL_PROGRAM_VERSION_NUMBER,
         };
-        pm.serialize_and_write(addrs.journal_version_metadata_start, &vm);
-        let vm_crc = calculate_crc(&vm);
-        pm.serialize_and_write(addrs.journal_version_metadata_crc_start, &vm_crc);
+        serialize_and_write_with_crc(pm, addrs.journal_version_metadata_start, &vm);
+        let ghost vm_bytes = pm@.read_state.subrange(
+            addrs.journal_version_metadata_start as int,
+            addrs.journal_version_metadata_start + JournalVersionMetadata::spec_size_of());
         
         let sm = JournalStaticMetadata{
             app_program_guid: jc.app_program_guid,
@@ -282,15 +307,24 @@ where
             app_area_start: jc.app_area_start,
             app_area_end: jc.app_area_end,
         };
-        pm.serialize_and_write(addrs.journal_static_metadata_start, &sm);
-        let sm_crc = calculate_crc(&sm);
-        pm.serialize_and_write(addrs.journal_static_metadata_crc_start, &sm_crc);
+        serialize_and_write_with_crc(pm, addrs.journal_static_metadata_start, &sm);
+        let ghost sm_bytes = pm@.read_state.subrange(
+            addrs.journal_static_metadata_start as int,
+            addrs.journal_static_metadata_start + JournalStaticMetadata::spec_size_of());
     
         let committed_cdb = CDB_FALSE;
         pm.serialize_and_write(addrs.committed_cdb_start, &committed_cdb);
     
         proof {
-            Self::lemma_setup_works(pm@.read_state, *jc, addrs, vm, sm);
+            assert(pm@.read_state.subrange(spec_journal_version_metadata_start(),
+                                          spec_journal_version_metadata_end()) =~= vm_bytes);
+            assert(pm@.read_state.subrange(spec_journal_version_metadata_crc_start(),
+                                          spec_journal_version_metadata_crc_end()) =~= spec_crc_bytes(vm_bytes));
+            assert(pm@.read_state.subrange(spec_journal_static_metadata_start(),
+                                          spec_journal_static_metadata_end()) =~= sm_bytes);
+            assert(pm@.read_state.subrange(spec_journal_static_metadata_crc_start(),
+                                          spec_journal_static_metadata_crc_end()) =~= spec_crc_bytes(sm_bytes));
+            Self::lemma_setup_works(pm@.read_state, *jc, addrs, vm, sm, vm_bytes, sm_bytes);
         }
     
         pm.flush();

@@ -7,6 +7,7 @@
 //!
 
 use vstd::prelude::*;
+use vstd::bytes::*;
 use crate::multilog::layout_v::*;
 use crate::multilog::multilogimpl_v::LogInfo;
 use crate::multilog::multilogspec_t::{AbstractLogState, AbstractMultiLogState};
@@ -196,9 +197,9 @@ verus! {
         &&& no_outstanding_writes_to_active_metadata_in_region(pm_region_view, cdb)
 
         // All the CRCs match
-        &&& global_crc == global_metadata.spec_crc()
-        &&& region_crc == region_metadata.spec_crc()
-        &&& log_crc == log_metadata.spec_crc()
+        &&& global_crc == spec_crc_u64(extract_global_metadata(mem))
+        &&& region_crc == spec_crc_u64(extract_region_metadata(mem))
+        &&& log_crc == spec_crc_u64(extract_log_metadata(mem, cdb))
 
         // Various fields are valid and match the parameters to this function
         &&& global_metadata.program_guid == MULTILOG_PROGRAM_GUID
@@ -228,8 +229,8 @@ verus! {
         infos: Seq<LogInfo>,
     )
         requires
-            new_cdb == false ==> new_cdb_bytes == CDB_FALSE.spec_to_bytes(),
-            new_cdb == true ==> new_cdb_bytes == CDB_TRUE.spec_to_bytes(),
+            new_cdb == false ==> new_cdb_bytes == spec_u64_to_le_bytes(CDB_FALSE),
+            new_cdb == true ==> new_cdb_bytes == spec_u64_to_le_bytes(CDB_TRUE),
             new_cdb_bytes.len() == u64::spec_size_of(),
             old_pm_region_view.no_outstanding_writes(),
             new_pm_region_view.no_outstanding_writes(),
@@ -369,7 +370,7 @@ verus! {
     {
         &&& u64::bytes_parseable(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CDB as nat, u64::spec_size_of()))
         &&& {
-            let cdb = u64::spec_from_bytes(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CDB as nat, u64::spec_size_of()));
+            let cdb = u64::spec_from_bytes(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CDB as nat, u64::spec_size_of())).unwrap();
             cdb == CDB_TRUE || cdb == CDB_FALSE 
            }
     }
@@ -379,33 +380,33 @@ verus! {
         &&& {
             let metadata_pos = ABSOLUTE_POS_OF_GLOBAL_METADATA as int;
             let crc_pos = ABSOLUTE_POS_OF_GLOBAL_CRC as int;
-            let metadata = GlobalMetadata::spec_from_bytes(extract_bytes(mem, metadata_pos as nat,
-                                                                         GlobalMetadata::spec_size_of()));
-            let crc = u64::spec_from_bytes(extract_bytes(mem, crc_pos as nat, u64::spec_size_of()));
+            let metadata_bytes = extract_bytes(mem, metadata_pos as nat,
+                                               GlobalMetadata::spec_size_of());
+            let crc = u64::spec_from_bytes(extract_bytes(mem, crc_pos as nat, u64::spec_size_of())).unwrap();
             &&& GlobalMetadata::bytes_parseable(extract_bytes(mem, metadata_pos as nat, GlobalMetadata::spec_size_of()))
             &&& u64::bytes_parseable(extract_bytes(mem, crc_pos as nat, u64::spec_size_of()))
-            &&& crc == spec_crc_u64(metadata.spec_to_bytes())
+            &&& crc == spec_crc_u64(metadata_bytes)
         }
         &&& {
             let metadata_pos = ABSOLUTE_POS_OF_REGION_METADATA as int;
             let crc_pos = ABSOLUTE_POS_OF_REGION_CRC as int;
-            let metadata = RegionMetadata::spec_from_bytes(extract_bytes(mem, metadata_pos as nat,
-                                                                         RegionMetadata::spec_size_of()));
-            let crc = u64::spec_from_bytes(extract_bytes(mem, crc_pos as nat, u64::spec_size_of()));
+            let metadata_bytes = extract_bytes(mem, metadata_pos as nat,
+                                               RegionMetadata::spec_size_of());
+            let crc = u64::spec_from_bytes(extract_bytes(mem, crc_pos as nat, u64::spec_size_of())).unwrap();
             &&& RegionMetadata::bytes_parseable(extract_bytes(mem, metadata_pos as nat, RegionMetadata::spec_size_of()))
             &&& u64::bytes_parseable(extract_bytes(mem, crc_pos as nat, u64::spec_size_of()))
-            &&& crc == spec_crc_u64(metadata.spec_to_bytes())
+            &&& crc == spec_crc_u64(metadata_bytes)
         }
         &&& {
             let metadata_pos = if cdb { ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_TRUE}
                                else { ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE };
             let crc_pos = if cdb { ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_TRUE }
                           else { ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE };
-            let metadata = LogMetadata::spec_from_bytes(extract_bytes(mem, metadata_pos as nat, LogMetadata::spec_size_of()));
-            let crc = u64::spec_from_bytes(extract_bytes(mem, crc_pos as nat, u64::spec_size_of()));
+            let metadata_bytes = extract_bytes(mem, metadata_pos as nat, LogMetadata::spec_size_of());
+            let crc = u64::spec_from_bytes(extract_bytes(mem, crc_pos as nat, u64::spec_size_of())).unwrap();
             &&& LogMetadata::bytes_parseable(extract_bytes(mem, metadata_pos as nat, LogMetadata::spec_size_of()))
             &&& u64::bytes_parseable(extract_bytes(mem, crc_pos as nat, u64::spec_size_of()))
-            &&& crc == spec_crc_u64(metadata.spec_to_bytes())
+            &&& crc == spec_crc_u64(metadata_bytes)
         }
     }
 
@@ -415,11 +416,11 @@ verus! {
                            else { ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_TRUE as int };
         let crc_pos = if cdb { ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE as int }
                           else { ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_TRUE as int };
-        let metadata = LogMetadata::spec_from_bytes(extract_bytes(mem, metadata_pos as nat, LogMetadata::spec_size_of()));
-        let crc = u64::spec_from_bytes(extract_bytes(mem, crc_pos as nat, u64::spec_size_of()));
+        let metadata_bytes = extract_bytes(mem, metadata_pos as nat, LogMetadata::spec_size_of());
+        let crc = u64::spec_from_bytes(extract_bytes(mem, crc_pos as nat, u64::spec_size_of())).unwrap();
         &&& LogMetadata::bytes_parseable(extract_bytes(mem, metadata_pos as nat, LogMetadata::spec_size_of()))
         &&& u64::bytes_parseable(extract_bytes(mem, crc_pos as nat, u64::spec_size_of()))
-        &&& crc == spec_crc_u64(metadata.spec_to_bytes())
+        &&& crc == spec_crc_u64(metadata_bytes)
     }
 
     // This lemma helps us establish that metadata types are set in the a region even when we obtain 
@@ -963,12 +964,12 @@ verus! {
             old_pm_regions_view.no_outstanding_writes(),
             new_pm_regions_view.no_outstanding_writes(),
             old_pm_regions_view.len() == new_pm_regions_view.len(),
-            new_cdb_bytes == CDB_FALSE.spec_to_bytes() || new_cdb_bytes == CDB_TRUE.spec_to_bytes(),
+            new_cdb_bytes == spec_u64_to_le_bytes(CDB_FALSE) || new_cdb_bytes == spec_u64_to_le_bytes(CDB_TRUE),
             old_pm_regions_view.len() > 0,
             deserialize_and_check_log_cdb(old_pm_regions_view.committed()[0]) is Some,
             deserialize_and_check_log_cdb(old_pm_regions_view.committed()[0]).unwrap() == old_cdb,
-            old_cdb ==> new_cdb_bytes == CDB_FALSE.spec_to_bytes(),
-            !old_cdb ==> new_cdb_bytes == CDB_TRUE.spec_to_bytes(),
+            old_cdb ==> new_cdb_bytes == spec_u64_to_le_bytes(CDB_FALSE),
+            !old_cdb ==> new_cdb_bytes == spec_u64_to_le_bytes(CDB_TRUE),
             new_pm_regions_view == old_pm_regions_view.write(0, ABSOLUTE_POS_OF_LOG_CDB as int, new_cdb_bytes).flush(),
             metadata_types_set(old_pm_regions_view.committed()),
             forall |i: int| #[trigger] log_index_trigger(i) && 0 <= i < old_pm_regions_view.len() ==>

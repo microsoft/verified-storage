@@ -13,6 +13,23 @@ use rand::Rng;
 use std::convert::*;
 use vstd::prelude::*;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pmem::crc_t::{calculate_crc, serialize_and_write_with_crc};
+
+    #[test]
+    fn combined_write_stores_data_then_crc() {
+        let mut pm = VolatileMemoryMockingPersistentMemoryRegion::new(64);
+        let value = 0x0123_4567_89ab_cdefu64;
+        serialize_and_write_with_crc(&mut pm, 8, &value);
+        pm.flush();
+        let bytes = pm.read_unaligned(8, 16).unwrap();
+        assert_eq!(&bytes[..8], &value.to_le_bytes());
+        assert_eq!(&bytes[8..], &calculate_crc(&value).to_le_bytes());
+    }
+}
+
 verus! {
 
     // The `VolatileMemoryMockingPersistentMemoryRegion` struct
@@ -79,10 +96,9 @@ verus! {
             let pm_slice = &self.contents[addr as usize..addr as usize + S::size_of() as usize];
             let ghost addrs = Seq::new(S::spec_size_of() as nat, |i: int| addr + i);
             let ghost true_bytes = self@.read_state.subrange(addr as int, addr + S::size_of());
-            let ghost true_val = S::spec_from_bytes(true_bytes);
 
             let mut maybe_corrupted_val = MaybeCorruptedBytes::new();
-            maybe_corrupted_val.copy_from_slice(pm_slice, Ghost(true_val), Ghost(addrs),
+            maybe_corrupted_val.copy_from_slice(pm_slice, Ghost(true_bytes), Ghost(addrs),
                                                 Ghost(self.constants()));
 
             Ok(maybe_corrupted_val)
@@ -108,6 +124,7 @@ verus! {
             where
                 S: PmCopy + Sized
         {
+            // TODO: Eliminate UB from copying potentially uninitialized padding.
             let addr_usize: usize = addr.try_into().unwrap();
             let num_bytes: usize = S::size_of().try_into().unwrap();
             let s_pointer = to_write as *const S;
