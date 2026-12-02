@@ -102,6 +102,7 @@ impl TableMetadata
             self.num_rows > 0 ==> self.validate_row_addr(self.start),
     {
         lemma_div_of0(self.row_size as int);
+        lemma_mul_basics(self.row_size as int);
         assert(0int / self.row_size as int == 0);
     }
 

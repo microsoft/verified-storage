@@ -479,10 +479,9 @@ where
         let undo_record = KeyUndoRecord::UndoDelete{ row_addr, k: *k, rm };
         assert(self.internal_view().apply_undo_record(undo_record) =~= Some(old(self).internal_view()));
         self.undo_records.push(undo_record);
-        assert(self.internal_view().apply_undo_records(self.undo_records@, self.sm) ==
-               old(self).internal_view().apply_undo_records(old(self).undo_records@, self.sm)) by {
-            assert(self.undo_records@.drop_last() =~= old(self).undo_records@);
-            assert(self.undo_records@.last() =~= undo_record);
+        proof {
+            self.internal_view().lemma_apply_undo_records_after_push(
+                old(self).undo_records@, self.sm, undo_record, old(self).internal_view());
         }
 
         proof {
@@ -678,10 +677,9 @@ where
         let undo_record = KeyUndoRecord::UndoUpdate{ row_addr, k: *k, former_rm: former_rm };
         assert(self.internal_view().apply_undo_record(undo_record) =~= Some(old(self).internal_view()));
         self.undo_records.push(undo_record);
-        assert(self.internal_view().apply_undo_records(self.undo_records@, self.sm) ==
-               old(self).internal_view().apply_undo_records(old(self).undo_records@, self.sm)) by {
-            assert(self.undo_records@.drop_last() =~= old(self).undo_records@);
-            assert(self.undo_records@.last() =~= undo_record);
+        proof {
+            self.internal_view().lemma_apply_undo_records_after_push(
+                old(self).undo_records@, self.sm, undo_record, old(self).internal_view());
         }
 
         self.status = Ghost(KeyTableStatus::Quiescent);

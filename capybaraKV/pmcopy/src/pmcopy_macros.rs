@@ -1106,6 +1106,8 @@ fn generate_eq_and_clone_specs(name: &syn::Ident) -> proc_macro2::TokenStream {
 
         verus!{
             #[cfg(verus_keep_ghost)]
+            // The generated PartialEq implementation is outside verus! and audited with this macro.
+            #[verifier::assume_external_impl]
             impl ::vstd::std_specs::cmp::PartialEqSpecImpl for #name {
                 open spec fn obeys_eq_spec() -> bool {
                     true
