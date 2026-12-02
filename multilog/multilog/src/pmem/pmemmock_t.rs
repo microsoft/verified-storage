@@ -12,23 +12,6 @@ use rand::Rng;
 use std::convert::*;
 use vstd::prelude::*;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::pmem::crc_t::{calculate_crc, serialize_and_write_with_crc};
-
-    #[test]
-    fn combined_write_stores_data_then_crc() {
-        let mut pm = VolatileMemoryMockingPersistentMemoryRegion::new(64);
-        let value = 0x0123_4567_89ab_cdefu64;
-        serialize_and_write_with_crc(&mut pm, 8, &value);
-        pm.flush();
-        let bytes = pm.read_unaligned(8, 16).unwrap();
-        assert_eq!(&bytes[..8], &value.to_le_bytes());
-        assert_eq!(&bytes[8..], &calculate_crc(&value).to_le_bytes());
-    }
-}
-
 verus! {
 
     // The `VolatileMemoryMockingPersistentMemoryRegion` struct

@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
-use crate::pmem::pmemspec_t::*;
+#[cfg(verus_keep_ghost)]
+use crate::pmem::pmemspec_t::{spec_crc_bytes, spec_crc_u64};
 use crate::pmem::pmcopy_t::*;
 use vstd::bytes::*;
 use vstd::prelude::*;
@@ -29,7 +30,6 @@ verus! {
                 assert_eq!(calculate_crc(&value), calculate_crc_bytes(bytes.as_slice()));
             }
         }
-
     }
 
     // A structure for obtaining CRCs of byte slices and writing proofs about them.
@@ -114,70 +114,4 @@ verus! {
         digest.sum64()
     }
 
-    // The existing layout stores data first, then its CRC. These are two
-    // writes, so a crash can expose the intermediate state.
-    #[verifier::external_body]
-    pub fn serialize_and_write_with_crc<PM: PersistentMemoryRegion, S: PmCopy>(
-        pm: &mut PM,
-        addr: u64,
-        val: &S,
-    )
-        requires
-            old(pm).inv(),
-            addr + S::spec_size_of() + u64::spec_size_of() <= old(pm)@.len(),
-            addr + S::spec_size_of() + u64::spec_size_of() <= u64::MAX,
-            old(pm)@.no_outstanding_writes_in_range(
-                addr as int, addr + S::spec_size_of() + u64::spec_size_of()),
-        ensures
-            final(pm).inv(),
-            final(pm).constants() == old(pm).constants(),
-            ({
-                let bytes = final(pm)@.flush().committed().subrange(addr as int, addr + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*val)
-                &&& final(pm)@ == old(pm)@.write(addr as int, bytes).write(
-                    addr + S::spec_size_of(), spec_crc_bytes(bytes))
-            }),
-    {
-        // TODO: Eliminate UB from reading potentially uninitialized padding.
-        // Compute and write from this same local slice; never serialize val twice.
-        let ptr = val as *const S as *const u8;
-        let bytes = unsafe { core::slice::from_raw_parts(ptr, S::size_of() as usize) };
-        let crc = calculate_crc_bytes(bytes);
-        pm.write(addr, bytes);
-        pm.serialize_and_write(addr + S::size_of() as u64, &crc);
-    }
-
-    #[verifier::external_body]
-    pub fn serialize_and_write_with_crc_regions<PM: PersistentMemoryRegions, S: PmCopy>(
-        pm: &mut PM,
-        index: usize,
-        addr: u64,
-        val: &S,
-    )
-        requires
-            old(pm).inv(),
-            index < old(pm)@.len(),
-            addr + S::spec_size_of() + u64::spec_size_of() <= old(pm)@[index as int].len(),
-            addr + S::spec_size_of() + u64::spec_size_of() <= u64::MAX,
-            old(pm)@.no_outstanding_writes_in_range(
-                index as int, addr as int, addr + S::spec_size_of() + u64::spec_size_of()),
-        ensures
-            final(pm).inv(),
-            final(pm).constants() == old(pm).constants(),
-            ({
-                let bytes = final(pm)@[index as int].flush().committed().subrange(
-                    addr as int, addr + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*val)
-                &&& final(pm)@ == old(pm)@.write(index as int, addr as int, bytes).write(
-                    index as int, addr + S::spec_size_of(), spec_crc_bytes(bytes))
-            }),
-    {
-        // TODO: Eliminate UB from reading potentially uninitialized padding.
-        // Compute and write from this same local slice; never serialize val twice.
-        let ptr = val as *const S as *const u8;
-        let bytes = unsafe { core::slice::from_raw_parts(ptr, S::size_of() as usize) };
-        let crc = calculate_crc_bytes(bytes);
-        pm.write(index, addr, bytes);
-        pm.serialize_and_write(index, addr + S::size_of() as u64, &crc);
-    }
 }

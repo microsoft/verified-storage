@@ -107,14 +107,17 @@ verus! {
     // group. 
 
     // Parseable representations have the runtime size checked by PmSized.
-    pub broadcast proof fn axiom_bytes_len<S: PmCopy>(bytes: Seq<u8>)
+    pub broadcast axiom fn axiom_bytes_len<S: PmCopy>(bytes: Seq<u8>)
         requires
             #[trigger] S::spec_from_bytes(bytes) is Some,
         ensures 
-            bytes.len() == S::spec_size_of()
-    {
-        admit();
-    }
+            bytes.len() == S::spec_size_of();
+
+    pub broadcast axiom fn axiom_u64_from_le_bytes(s: Seq<u8>)
+        requires
+            s.len() == 8
+        ensures 
+            u64::spec_from_bytes(s) == Some(#[trigger] spec_u64_from_le_bytes(s));
 
     pub broadcast proof fn lemma_u64_bytes_parseable(bytes: Seq<u8>)
         ensures
@@ -137,15 +140,6 @@ verus! {
     {
         axiom_u64_from_le_bytes(bytes);
         lemma_auto_spec_u64_to_from_le_bytes();
-    }
-
-    pub broadcast proof fn axiom_u64_from_le_bytes(s: Seq<u8>)
-        requires
-            s.len() == 8
-        ensures 
-            u64::spec_from_bytes(s) == Some(#[trigger] spec_u64_from_le_bytes(s))
-    {
-        admit();
     }
 
     pub broadcast proof fn lemma_u64_to_le_bytes(value: u64)

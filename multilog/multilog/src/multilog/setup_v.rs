@@ -215,19 +215,19 @@ verus! {
         };
 
         // Write all metadata structures and their CRCs to memory
-        serialize_and_write_with_crc_regions(pm_regions, which_log as usize, ABSOLUTE_POS_OF_GLOBAL_METADATA, &global_metadata);
-        let ghost global_metadata_bytes = pm_regions@[which_log as usize as int].flush().committed().subrange(
-            ABSOLUTE_POS_OF_GLOBAL_METADATA as int, ABSOLUTE_POS_OF_GLOBAL_METADATA + GlobalMetadata::spec_size_of());
-        let ghost global_crc = spec_crc_u64(global_metadata_bytes);
-        serialize_and_write_with_crc_regions(pm_regions, which_log as usize, ABSOLUTE_POS_OF_REGION_METADATA, &region_metadata);
-        let ghost region_metadata_bytes = pm_regions@[which_log as usize as int].flush().committed().subrange(
-            ABSOLUTE_POS_OF_REGION_METADATA as int, ABSOLUTE_POS_OF_REGION_METADATA + RegionMetadata::spec_size_of());
-        let ghost region_crc = spec_crc_u64(region_metadata_bytes);
+        let global_metadata_bytes = global_metadata.copy_to_bytes();
+        let global_crc = calculate_crc_bytes(global_metadata_bytes.as_slice());
+        pm_regions.write(which_log as usize, ABSOLUTE_POS_OF_GLOBAL_METADATA, global_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_GLOBAL_CRC, &global_crc);
+        let region_metadata_bytes = region_metadata.copy_to_bytes();
+        let region_crc = calculate_crc_bytes(region_metadata_bytes.as_slice());
+        pm_regions.write(which_log as usize, ABSOLUTE_POS_OF_REGION_METADATA, region_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_REGION_CRC, &region_crc);
         pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_LOG_CDB, &cdb);
-        serialize_and_write_with_crc_regions(pm_regions, which_log as usize, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE, &log_metadata);
-        let ghost log_metadata_bytes = pm_regions@[which_log as usize as int].flush().committed().subrange(
-            ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE as int, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE + LogMetadata::spec_size_of());
-        let ghost log_crc = spec_crc_u64(log_metadata_bytes);
+        let log_metadata_bytes = log_metadata.copy_to_bytes();
+        let log_crc = calculate_crc_bytes(log_metadata_bytes.as_slice());
+        pm_regions.write(which_log as usize, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE, log_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE, &log_crc);
 
         proof {
             // We want to prove that if we parse the result of
@@ -238,18 +238,18 @@ verus! {
 
             let mem = pm_regions@[which_log as int].flush().committed();
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_METADATA as nat, GlobalMetadata::spec_size_of())
-                   =~= global_metadata_bytes);
+                   =~= global_metadata_bytes@);
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_CRC as nat, u64::spec_size_of())
                    =~= spec_u64_to_le_bytes(global_crc));
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_REGION_METADATA as nat, RegionMetadata::spec_size_of())
-                   =~= region_metadata_bytes);
+                   =~= region_metadata_bytes@);
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_REGION_CRC as nat, u64::spec_size_of())
                    =~= spec_u64_to_le_bytes(region_crc));
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CDB as nat, u64::spec_size_of())
                    =~= spec_u64_to_le_bytes(CDB_FALSE));
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE as nat,
                                  LogMetadata::spec_size_of())
-                   =~= log_metadata_bytes);
+                   =~= log_metadata_bytes@);
             assert (extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE as nat, u64::spec_size_of())
                     =~= spec_u64_to_le_bytes(log_crc));
         }
@@ -315,19 +315,19 @@ verus! {
         };
 
         // Write all metadata structures and their CRCs to memory
-        serialize_and_write_with_crc_regions(pm_regions, 0, ABSOLUTE_POS_OF_GLOBAL_METADATA, &global_metadata);
-        let ghost global_metadata_bytes = pm_regions@[0 as int].flush().committed().subrange(
-            ABSOLUTE_POS_OF_GLOBAL_METADATA as int, ABSOLUTE_POS_OF_GLOBAL_METADATA + GlobalMetadata::spec_size_of());
-        let ghost global_crc = spec_crc_u64(global_metadata_bytes);
-        serialize_and_write_with_crc_regions(pm_regions, 0, ABSOLUTE_POS_OF_REGION_METADATA, &region_metadata);
-        let ghost region_metadata_bytes = pm_regions@[0 as int].flush().committed().subrange(
-            ABSOLUTE_POS_OF_REGION_METADATA as int, ABSOLUTE_POS_OF_REGION_METADATA + RegionMetadata::spec_size_of());
-        let ghost region_crc = spec_crc_u64(region_metadata_bytes);
+        let global_metadata_bytes = global_metadata.copy_to_bytes();
+        let global_crc = calculate_crc_bytes(global_metadata_bytes.as_slice());
+        pm_regions.write(0, ABSOLUTE_POS_OF_GLOBAL_METADATA, global_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_GLOBAL_CRC, &global_crc);
+        let region_metadata_bytes = region_metadata.copy_to_bytes();
+        let region_crc = calculate_crc_bytes(region_metadata_bytes.as_slice());
+        pm_regions.write(0, ABSOLUTE_POS_OF_REGION_METADATA, region_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_REGION_CRC, &region_crc);
         pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_LOG_CDB, &cdb);
-        serialize_and_write_with_crc_regions(pm_regions, 0, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE, &log_metadata);
-        let ghost log_metadata_bytes = pm_regions@[0 as int].flush().committed().subrange(
-            ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE as int, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE + LogMetadata::spec_size_of());
-        let ghost log_crc = spec_crc_u64(log_metadata_bytes);
+        let log_metadata_bytes = log_metadata.copy_to_bytes();
+        let log_crc = calculate_crc_bytes(log_metadata_bytes.as_slice());
+        pm_regions.write(0, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE, log_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE, &log_crc);
 
         proof {
             // We want to prove that if we parse the result of
@@ -338,18 +338,18 @@ verus! {
 
             let mem = pm_regions@[0].flush().committed();
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_METADATA as nat, GlobalMetadata::spec_size_of())
-                   =~= global_metadata_bytes);
+                   =~= global_metadata_bytes@);
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_CRC as nat, u64::spec_size_of())
                    =~= spec_u64_to_le_bytes(global_crc));
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_REGION_METADATA as nat, RegionMetadata::spec_size_of())
-                   =~= region_metadata_bytes);
+                   =~= region_metadata_bytes@);
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_REGION_CRC as nat, u64::spec_size_of())
                    =~= spec_u64_to_le_bytes(region_crc));
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CDB as nat, u64::spec_size_of())
                    =~= spec_u64_to_le_bytes(CDB_FALSE));
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE as nat,
                                  LogMetadata::spec_size_of())
-                   =~= log_metadata_bytes);
+                   =~= log_metadata_bytes@);
             assert (extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE as nat, u64::spec_size_of())
                     =~= spec_u64_to_le_bytes(log_crc));
 

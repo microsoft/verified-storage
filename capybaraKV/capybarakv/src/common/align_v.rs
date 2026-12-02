@@ -42,15 +42,6 @@ pub open spec fn round_up_to_alignment(addr: int, alignment: int) -> int
     addr + space_needed_for_alignment(addr, alignment)
 }
 
-pub proof fn lemma_aligned_address_needs_no_padding(addr: int, alignment: int)
-    requires
-        0 < alignment,
-        is_aligned(addr, alignment),
-    ensures
-        round_up_to_alignment(addr, alignment) == addr,
-{
-}
-
 // Proves that the space needed for alignment is always bounded by the alignment value.
 // Ensures the result is within the valid range.
 pub proof fn lemma_auto_space_needed_for_alignment_bounded()
