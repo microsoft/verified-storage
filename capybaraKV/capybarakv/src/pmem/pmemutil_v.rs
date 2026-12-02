@@ -696,18 +696,6 @@ verus! {
         }
     }
 
-    // This lemma proves that doing an update followed by a subrange gives you the
-    // updated bytes.
-    pub broadcast proof fn lemma_update_then_subrange_is_updated_bytes(s: Seq<u8>, addr: int, bytes: Seq<u8>)
-        requires
-            0 <= addr,
-            addr + bytes.len() <= s.len(),
-        ensures
-            (#[trigger] update_bytes(s, addr, bytes)).subrange(addr, addr + bytes.len()) == bytes
-    {
-        assert(update_bytes(s, addr, bytes).subrange(addr, addr + bytes.len()) =~= bytes);
-    }
-
     pub open spec fn no_outstanding_writes(v: PersistentMemoryRegionView) -> bool
     {
         v.read_state == v.durable_state
