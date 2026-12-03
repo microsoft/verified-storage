@@ -483,8 +483,8 @@ pub(super) proof fn lemma_parse_journal_entries_append(
         new_entry.bytes_to_write.len() <= u64::MAX,
     ensures ({
         let new_entries_bytes = entries_bytes
-                              + vstd::bytes::spec_u64_to_le_bytes(new_entry.start as u64)
-                              + vstd::bytes::spec_u64_to_le_bytes(new_entry.bytes_to_write.len() as u64)
+                              + (new_entry.start as u64).spec_to_bytes()
+                              + (new_entry.bytes_to_write.len() as u64).spec_to_bytes()
                               + new_entry.bytes_to_write;
         parse_journal_entries(new_entries_bytes) == Some(entries.push(new_entry))
     }),
@@ -494,14 +494,14 @@ pub(super) proof fn lemma_parse_journal_entries_append(
     broadcast use pmcopy_axioms;
 
     let new_entries_bytes = entries_bytes
-                          + vstd::bytes::spec_u64_to_le_bytes(new_entry.start as u64)
-                          + vstd::bytes::spec_u64_to_le_bytes(new_entry.bytes_to_write.len() as u64)
+                          + (new_entry.start as u64).spec_to_bytes()
+                          + (new_entry.bytes_to_write.len() as u64).spec_to_bytes()
                           + new_entry.bytes_to_write;
     if entries_bytes.len() == 0 {
         let addr_bytes = extract_section(new_entries_bytes, 0, u64::spec_size_of());
-        assert(addr_bytes =~= vstd::bytes::spec_u64_to_le_bytes(new_entry.start as u64));
+        assert(addr_bytes =~= (new_entry.start as u64).spec_to_bytes());
         let length_bytes = extract_section(new_entries_bytes, u64::spec_size_of() as int, u64::spec_size_of());
-        assert(length_bytes =~= vstd::bytes::spec_u64_to_le_bytes(new_entry.bytes_to_write.len() as u64));
+        assert(length_bytes =~= (new_entry.bytes_to_write.len() as u64).spec_to_bytes());
         let data_offset = u64::spec_size_of() + u64::spec_size_of();
         assert(extract_section(new_entries_bytes, data_offset as int, new_entry.bytes_to_write.len())
                =~= new_entry.bytes_to_write);
@@ -520,7 +520,7 @@ pub(super) proof fn lemma_parse_journal_entries_append(
         assert(addr_bytes =~= extract_section(entries_bytes, 0, u64::spec_size_of()));
         let length_bytes = extract_section(new_entries_bytes, u64::spec_size_of() as int, u64::spec_size_of());
         assert(length_bytes =~= extract_section(entries_bytes, u64::spec_size_of() as int, u64::spec_size_of()));
-        let length = u64::spec_from_bytes(length_bytes).unwrap();
+        let length = u64::spec_from_bytes(length_bytes);
         let data_offset = u64::spec_size_of() + u64::spec_size_of();
         assert(extract_section(new_entries_bytes, data_offset as int, length as nat) =~=
                extract_section(entries_bytes, data_offset as int, length as nat));
@@ -529,8 +529,8 @@ pub(super) proof fn lemma_parse_journal_entries_append(
 
         lemma_parse_journal_entries_append(entries_bytes.skip(num_bytes), remaining_entries, new_entry);
         assert(entries_bytes.skip(num_bytes)
-               + vstd::bytes::spec_u64_to_le_bytes(new_entry.start as u64)
-               + vstd::bytes::spec_u64_to_le_bytes(new_entry.bytes_to_write.len() as u64)
+               + (new_entry.start as u64).spec_to_bytes()
+               + (new_entry.bytes_to_write.len() as u64).spec_to_bytes()
                + new_entry.bytes_to_write
                =~= new_entries_bytes.skip(num_bytes));
     }

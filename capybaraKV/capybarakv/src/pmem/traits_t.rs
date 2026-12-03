@@ -39,9 +39,12 @@ pub unsafe trait PmSafe {}
 /// Implementations must visit every active, non-padding byte of `self`, with its
 /// actual value and native offset, in increasing, non-overlapping, in-bounds order.
 /// Visited slices must contain only initialized bytes. Only padding and inactive
-/// enum payload bytes may be omitted. `PADDING_FREE` may be `true` only if every
-/// byte of every valid value is initialized, which lets the whole value be visited
-/// as one chunk. Implement through the audited derive macro.
+/// enum payload bytes may be omitted. Which bytes are visited must depend only on
+/// the value, so the serialized bytes (with omitted bytes zeroed) are a function
+/// of the value; `PmCopyHelper::spec_to_bytes` relies on this. `PADDING_FREE` may
+/// be `true` only if every byte of every valid value is initialized, which lets
+/// the whole value be visited as one chunk. Implement through the audited derive
+/// macro.
 ///
 /// `repr(C)` enums and recursively serializable fields are supported:
 /// ```

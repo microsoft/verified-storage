@@ -123,27 +123,17 @@ impl<PM: PersistentMemoryRegion> PersistentMemoryRegionAtomic<PM> {
             old(self).inv(),
             addr + S::spec_size_of() <= old(self)@.len(),
             perm.id() == old(self).id(),
-            forall |bytes: Seq<u8>, s| {
-                &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                &&& #[trigger] can_result_from_partial_write(s, old(self)@.durable_state, addr as int, bytes)
-            } ==> perm.permits(old(self)@.durable_state, s),
+            forall |s| can_result_from_partial_write(s, old(self)@.durable_state, addr as int, to_write.spec_to_bytes())
+                    ==> #[trigger] perm.permits(old(self)@.durable_state, s),
         ensures
             final(self).inv(),
             final(self).id() == old(self).id(),
             final(self).constants() == old(self).constants(),
-            ({
-                let bytes = final(self)@.read_state.subrange(addr as int, addr + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                &&& final(self)@.can_result_from_write(old(self)@, addr as int, bytes)
-            }),
+            final(self)@.can_result_from_write(old(self)@, addr as int, to_write.spec_to_bytes()),
             perm.completed(result@),
     {
         broadcast use pmcopy_axioms;
-        broadcast use crate::common::subrange_v::group_can_result_from_write_effect;
 
-        proof {
-            self.pm.lemma_inv_implies_view_valid();
-        }
         self.pm.serialize_and_write(addr, to_write);
         let tracked credit = create_open_invariant_credit();
         let tracked mut complete;

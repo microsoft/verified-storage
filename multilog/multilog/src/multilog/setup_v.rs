@@ -119,9 +119,9 @@ verus! {
         let log_crc = deserialize_log_crc(mem, false);
         &&& mem.len() >= ABSOLUTE_POS_OF_LOG_AREA + MIN_LOG_AREA_SIZE
         &&& mem.len() == region_size
-        &&& global_crc == spec_crc_u64(extract_global_metadata(mem))
-        &&& region_crc == spec_crc_u64(extract_region_metadata(mem))
-        &&& log_crc == spec_crc_u64(extract_log_metadata(mem, false))
+        &&& global_crc == global_metadata.spec_crc()
+        &&& region_crc == region_metadata.spec_crc()
+        &&& log_crc == log_metadata.spec_crc()
         &&& global_metadata.program_guid == MULTILOG_PROGRAM_GUID
         &&& global_metadata.version_number == MULTILOG_PROGRAM_VERSION_NUMBER
         &&& global_metadata.length_of_region_metadata == RegionMetadata::spec_size_of()
@@ -194,6 +194,7 @@ verus! {
             version_number: MULTILOG_PROGRAM_VERSION_NUMBER,
             length_of_region_metadata: size_of::<RegionMetadata>() as u64,
         };
+        let global_crc = calculate_crc(&global_metadata);
 
         // Initialize region metadata and compute its CRC
         let region_metadata = RegionMetadata {
@@ -204,6 +205,7 @@ verus! {
             log_area_len: region_size - ABSOLUTE_POS_OF_LOG_AREA,
             _padding: 0,
         };
+        let region_crc = calculate_crc(&region_metadata);
 
         // Obtain the initial CDB value
         let cdb = CDB_FALSE;
@@ -214,45 +216,42 @@ verus! {
             _padding: 0,
             log_length: 0
         };
+        let log_crc = calculate_crc(&log_metadata);
 
         // Write all metadata structures and their CRCs to memory
-        let global_metadata_bytes = global_metadata.copy_to_bytes();
-        let global_crc = calculate_crc_bytes(global_metadata_bytes.as_slice());
-        pm_regions.write(which_log as usize, ABSOLUTE_POS_OF_GLOBAL_METADATA, global_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_GLOBAL_METADATA, &global_metadata);
         pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_GLOBAL_CRC, &global_crc);
-        let region_metadata_bytes = region_metadata.copy_to_bytes();
-        let region_crc = calculate_crc_bytes(region_metadata_bytes.as_slice());
-        pm_regions.write(which_log as usize, ABSOLUTE_POS_OF_REGION_METADATA, region_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_REGION_METADATA, &region_metadata);
         pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_REGION_CRC, &region_crc);
         pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_LOG_CDB, &cdb);
-        let log_metadata_bytes = log_metadata.copy_to_bytes();
-        let log_crc = calculate_crc_bytes(log_metadata_bytes.as_slice());
-        pm_regions.write(which_log as usize, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE, log_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE, &log_metadata);
         pm_regions.serialize_and_write(which_log as usize, ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE, &log_crc);
 
         proof {
             // We want to prove that if we parse the result of
             // flushing memory, we get the desired metadata. 
 
-            // Match the stored metadata to the bytes used for its CRC,
-            // and the stored integers to their canonical encodings.
+            // Prove that if we extract pieces of the flushed memory,
+            // we get the little-endian encodings of the desired
+            // metadata. By using the `=~=` operator, we get Z3 to
+            // prove this by reasoning about per-byte equivalence.
 
             let mem = pm_regions@[which_log as int].flush().committed();
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_METADATA as nat, GlobalMetadata::spec_size_of())
-                   =~= global_metadata_bytes@);
+                   =~= global_metadata.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_CRC as nat, u64::spec_size_of())
-                   =~= spec_u64_to_le_bytes(global_crc));
+                   =~= global_crc.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_REGION_METADATA as nat, RegionMetadata::spec_size_of())
-                   =~= region_metadata_bytes@);
+                   =~= region_metadata.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_REGION_CRC as nat, u64::spec_size_of())
-                   =~= spec_u64_to_le_bytes(region_crc));
+                   =~= region_crc.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CDB as nat, u64::spec_size_of())
-                   =~= spec_u64_to_le_bytes(CDB_FALSE));
+                   =~= CDB_FALSE.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE as nat,
                                  LogMetadata::spec_size_of())
-                   =~= log_metadata_bytes@);
+                   =~= log_metadata.spec_to_bytes());
             assert (extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE as nat, u64::spec_size_of())
-                    =~= spec_u64_to_le_bytes(log_crc));
+                    =~= log_crc.spec_to_bytes());
         }
     }
 
@@ -295,6 +294,7 @@ verus! {
             version_number: MULTILOG_PROGRAM_VERSION_NUMBER,
             length_of_region_metadata: size_of::<RegionMetadata>() as u64,
         };
+        let global_crc = calculate_crc(&global_metadata);
 
         // Initialize region metadata and compute its CRC
         let region_metadata = RegionMetadata {
@@ -305,6 +305,7 @@ verus! {
             log_area_len: region_size - ABSOLUTE_POS_OF_LOG_AREA,
             _padding: 0,
         };
+        let region_crc = calculate_crc(&region_metadata);
 
         // Obtain the initial CDB value
         let cdb = CDB_FALSE;
@@ -315,45 +316,42 @@ verus! {
             _padding: 0,
             log_length: 0
         };
+        let log_crc = calculate_crc(&log_metadata);
 
         // Write all metadata structures and their CRCs to memory
-        let global_metadata_bytes = global_metadata.copy_to_bytes();
-        let global_crc = calculate_crc_bytes(global_metadata_bytes.as_slice());
-        pm_regions.write(0, ABSOLUTE_POS_OF_GLOBAL_METADATA, global_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_GLOBAL_METADATA, &global_metadata);
         pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_GLOBAL_CRC, &global_crc);
-        let region_metadata_bytes = region_metadata.copy_to_bytes();
-        let region_crc = calculate_crc_bytes(region_metadata_bytes.as_slice());
-        pm_regions.write(0, ABSOLUTE_POS_OF_REGION_METADATA, region_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_REGION_METADATA, &region_metadata);
         pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_REGION_CRC, &region_crc);
         pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_LOG_CDB, &cdb);
-        let log_metadata_bytes = log_metadata.copy_to_bytes();
-        let log_crc = calculate_crc_bytes(log_metadata_bytes.as_slice());
-        pm_regions.write(0, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE, log_metadata_bytes.as_slice());
+        pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE, &log_metadata);
         pm_regions.serialize_and_write(0, ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE, &log_crc);
 
         proof {
             // We want to prove that if we parse the result of
             // flushing memory, we get the desired metadata. 
 
-            // Match the stored metadata to the bytes used for its CRC,
-            // and the stored integers to their canonical encodings.
+            // Prove that if we extract pieces of the flushed memory,
+            // we get the little-endian encodings of the desired
+            // metadata. By using the `=~=` operator, we get Z3 to
+            // prove this by reasoning about per-byte equivalence.
 
             let mem = pm_regions@[0].flush().committed();
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_METADATA as nat, GlobalMetadata::spec_size_of())
-                   =~= global_metadata_bytes@);
+                   =~= global_metadata.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_GLOBAL_CRC as nat, u64::spec_size_of())
-                   =~= spec_u64_to_le_bytes(global_crc));
+                   =~= global_crc.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_REGION_METADATA as nat, RegionMetadata::spec_size_of())
-                   =~= region_metadata_bytes@);
+                   =~= region_metadata.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_REGION_CRC as nat, u64::spec_size_of())
-                   =~= spec_u64_to_le_bytes(region_crc));
+                   =~= region_crc.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CDB as nat, u64::spec_size_of())
-                   =~= spec_u64_to_le_bytes(CDB_FALSE));
+                   =~= CDB_FALSE.spec_to_bytes());
             assert(extract_bytes(mem, ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE as nat,
                                  LogMetadata::spec_size_of())
-                   =~= log_metadata_bytes@);
+                   =~= log_metadata.spec_to_bytes());
             assert (extract_bytes(mem, ABSOLUTE_POS_OF_LOG_CRC_FOR_CDB_FALSE as nat, u64::spec_size_of())
-                    =~= spec_u64_to_le_bytes(log_crc));
+                    =~= log_crc.spec_to_bytes());
 
             assert(metadata_types_set_in_first_region(pm_regions@[0].flush().committed()));
         }

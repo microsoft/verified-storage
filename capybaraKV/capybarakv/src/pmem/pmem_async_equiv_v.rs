@@ -333,22 +333,20 @@ impl<PMRegion> PersistentMemoryRegion for PMRegionProph<PMRegion>
     fn serialize_and_write<S>(&mut self, addr: u64, to_write: &S)
         where S: PmCopy + Sized
     {
-        broadcast use crate::common::subrange_v::group_can_result_from_write_effect;
         let write_durable_chunks = ProphecyVec::<bool>::new(size_to_chunks_exec(self.len));
-        let ghost old_pm = self.pm@;
+
         proof {
+            let ghost w = Write{ addr: addr as int, data: to_write.spec_to_bytes() };
             self.pm.lemma_inv_implies_view_valid();
             flush_preserves_len(self.pm@);
             flush_selective_preserves_len(self.pm@, deep_view(self.durability));
+            flush_push(self.pm@, w);
+            flush_selective_can_result_from_partial_write(self.pm@, deep_view(self.durability), w, write_durable_chunks@);
         }
+
         self.pm.serialize_and_write(addr, to_write);
-        let ghost bytes = self.pm@.flush().committed().subrange(addr as int, addr + S::spec_size_of());
-        proof {
-            let w = Write{ addr: addr as int, data: bytes };
-            flush_push(old_pm, w);
-            flush_selective_can_result_from_partial_write(old_pm, deep_view(self.durability), w, write_durable_chunks@);
-        }
         self.durability.push_back(write_durable_chunks);
+
         proof {
             assert(deep_view(self.durability) == deep_view(old(self).durability).push(write_durable_chunks@));
         }

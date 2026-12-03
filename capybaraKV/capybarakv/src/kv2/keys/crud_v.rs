@@ -1,5 +1,4 @@
 #![allow(unused_imports)]
-use crate::pmem::crc_t::calculate_crc_bytes;
 use vstd::prelude::*;
 
 use crate::common::recover_v::*;
@@ -293,23 +292,19 @@ where
         }
 
         let key_addr = row_addr + self.sm.row_key_start;
-        let key_bytes_owned = k.copy_to_bytes();
-        let key_bytes = key_bytes_owned.as_slice();
         let tracked perm = perm_factory.grant_permission();
-        journal.write_slice::<PermFactory::Perm>(key_addr, key_bytes, Tracked(perm));
+        journal.write_object::<_, PermFactory::Perm>(key_addr, k, Tracked(perm));
         let key_crc_addr = row_addr + self.sm.row_key_crc_start;
-        let key_crc = calculate_crc_bytes(key_bytes);
+        let key_crc = calculate_crc(k);
         let tracked perm = perm_factory.grant_permission();
         journal.write_object::<_, PermFactory::Perm>(key_crc_addr, &key_crc, Tracked(perm));
 
         let rm = KeyTableRowMetadata{ item_addr, list_addr: 0 };
-        let rm_bytes_owned = rm.copy_to_bytes();
-        let rm_bytes = rm_bytes_owned.as_slice();
         let metadata_addr = row_addr + self.sm.row_metadata_start;
         let tracked perm = perm_factory.grant_permission();
-        journal.write_slice::<PermFactory::Perm>(metadata_addr, rm_bytes, Tracked(perm));
+        journal.write_object::<_, PermFactory::Perm>(metadata_addr, &rm, Tracked(perm));
         let rm_crc_addr = row_addr + self.sm.row_metadata_crc_start;
-        let rm_crc = calculate_crc_bytes(rm_bytes);
+        let rm_crc = calculate_crc(&rm);
         let tracked perm = perm_factory.grant_permission();
         journal.write_object::<_, PermFactory::Perm>(rm_crc_addr, &rm_crc, Tracked(perm));
     }
@@ -564,7 +559,6 @@ where
 
         let metadata_addr = row_addr + self.sm.row_metadata_start;
         let rm_bytes = new_rm.copy_to_bytes();
-        let rm_crc = calculate_crc_bytes(rm_bytes.as_slice());
         match journal.journal_write(metadata_addr, rm_bytes) {
             Ok(()) => {},
             Err(JournalError::NotEnoughSpace) => {
@@ -581,6 +575,7 @@ where
         };
 
         let rm_crc_addr = row_addr + self.sm.row_metadata_crc_start;
+        let rm_crc = calculate_crc(&new_rm);
         let rm_crc_bytes = rm_crc.copy_to_bytes();
         match journal.journal_write(rm_crc_addr, rm_crc_bytes) {
             Ok(()) => {},

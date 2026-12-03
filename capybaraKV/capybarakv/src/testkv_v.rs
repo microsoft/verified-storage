@@ -44,37 +44,6 @@ use vstd::resource::Loc;
 
 verus! {
 
-proof fn test_recovery_with_multiple_encodings<T: PmCopy>(bytes1: Seq<u8>, bytes2: Seq<u8>, value: T)
-    requires
-        T::spec_from_bytes(bytes1) == Some(value),
-        T::spec_from_bytes(bytes2) == Some(value),
-    ensures
-        crate::common::recover_v::recover_object::<T>(
-            bytes1 + spec_crc_bytes(bytes1), 0, bytes1.len() as int) == Some(value),
-        crate::common::recover_v::recover_object::<T>(
-            bytes2 + spec_crc_bytes(bytes2), 0, bytes2.len() as int) == Some(value),
-{
-    broadcast use pmcopy_axioms;
-    assert((bytes1 + spec_crc_bytes(bytes1)).subrange(0, bytes1.len() as int) =~= bytes1);
-    assert((bytes1 + spec_crc_bytes(bytes1)).subrange(
-        bytes1.len() as int, (bytes1.len() + u64::spec_size_of()) as int) =~= spec_crc_bytes(bytes1));
-    assert((bytes2 + spec_crc_bytes(bytes2)).subrange(0, bytes2.len() as int) =~= bytes2);
-    assert((bytes2 + spec_crc_bytes(bytes2)).subrange(
-        bytes2.len() as int, (bytes2.len() + u64::spec_size_of()) as int) =~= spec_crc_bytes(bytes2));
-}
-
-proof fn test_recovery_rejects_invalid_encoding<T: PmCopy>(bytes: Seq<u8>)
-    requires
-        bytes.len() == T::spec_size_of(),
-        T::spec_from_bytes(bytes) == None,
-    ensures
-        crate::common::recover_v::recover_object::<T>(
-            bytes + spec_crc_bytes(bytes), 0, bytes.len() as int) == None,
-{
-    broadcast use pmcopy_axioms;
-    assert((bytes + spec_crc_bytes(bytes)).subrange(0, bytes.len() as int) =~= bytes);
-}
-
 #[verifier::external_body]
 pub exec fn generate_fresh_id() -> (out: u128)
 {

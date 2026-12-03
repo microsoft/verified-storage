@@ -8,8 +8,7 @@
 // As such, it needs to be audited manually to have confidence in its correctness.
 
 #![cfg_attr(verus_keep_ghost, verus::trusted)]
-#[cfg(verus_keep_ghost)]
-use crate::pmem::pmemspec_t::{spec_crc_bytes, spec_crc_u64};
+use crate::pmem::pmemspec_t::*;
 use crate::pmem::pmcopy_t::*;
 use vstd::bytes::*;
 use vstd::prelude::*;
@@ -29,6 +28,7 @@ verus! {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::pmem::pmemutil_v::{calculate_crc, calculate_crc_bytes};
 
         #[test]
         fn crc_and_copy_match_integer_encoding() {
@@ -68,14 +68,21 @@ verus! {
             }
         }
 
-        // u64 has a unique representation; other values must be serialized
-        // once and passed to write_bytes so their padding is kept consistent.
-        pub fn write(&mut self, val: &u64)
+        // Writes a `PmCopy` object to the digest and updates the ghost state
+        // accordingly.
+        #[verifier::external_body]
+        pub fn write<S>(&mut self, val: &S)
+            where
+                S: PmCopy,
             ensures
-                final(self).bytes_in_digest() == old(self).bytes_in_digest() + spec_u64_to_le_bytes(*val),
+                final(self).bytes_in_digest() == old(self).bytes_in_digest() + val.spec_to_bytes(),
         {
-            broadcast use pmcopy_axioms;
-            self.write_bytes(u64_to_le_bytes(*val).as_slice());
+            // Stream initialized fields and zeroed padding into the digest.
+            // The crc64fast crate that we use computes the CRC iteratively and does
+            // not store copies of the bytes we write to the digest, so this
+            // does not allocate a byte buffer.
+            let digest = &mut self.digest.digest;
+            crate::pmem::traits_t::for_each_serialized_chunk(val, |bytes| digest.write(bytes));
         }
 
         // Writes a slice of bytes to the digest and updates the ghost state
@@ -93,38 +100,10 @@ verus! {
         pub fn sum64(&self) -> (output: u64)
             ensures
                 output == spec_crc_u64(self.bytes_in_digest()),
-                vstd::bytes::spec_u64_to_le_bytes(output) == spec_crc_bytes(self.bytes_in_digest()),
+                output.spec_to_bytes() == spec_crc_bytes(self.bytes_in_digest()),
 
         {
             self.digest.digest.sum64()
         }
     }
-
-    // Streams initialized fields and zero padding without allocating a byte buffer.
-    #[verifier::external_body]
-    pub fn calculate_crc<S: PmCopy>(val: &S) -> (out: u64)
-        ensures
-            exists |bytes: Seq<u8>| {
-                &&& S::spec_from_bytes(bytes) == Some(*val)
-                &&& out == #[trigger] spec_crc_u64(bytes)
-            },
-    {
-        let mut digest = Digest::new();
-        crate::pmem::traits_t::for_each_serialized_chunk(val, |bytes| digest.write(bytes));
-        digest.sum64()
-    }
-
-    pub fn calculate_crc_bytes(val: &[u8]) -> (out: u64)
-        ensures
-            out == spec_crc_u64(val@),
-            vstd::bytes::spec_u64_to_le_bytes(out) == spec_crc_bytes(val@),
-    {
-        let mut digest = CrcDigest::new();
-        digest.write_bytes(val);
-        proof {
-            lemma_auto_spec_u64_to_from_le_bytes();
-        }
-        digest.sum64()
-    }
-
 }

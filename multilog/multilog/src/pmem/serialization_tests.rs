@@ -1,5 +1,5 @@
 use super::*;
-use crate::pmem::crc_t::{calculate_crc, calculate_crc_bytes};
+use crate::pmem::pmemutil_v::{calculate_crc, calculate_crc_bytes};
 use crate::pmem::pmcopy_t::*;
 use crate::pmem::pmemmock_t::VolatileMemoryMockingPersistentMemoryRegions;
 use crate::pmem::pmemspec_t::PersistentMemoryRegions;

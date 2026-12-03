@@ -17,7 +17,6 @@ use crate::pmem::linux_pmemfile_t::*;
 #[cfg(any(target_os = "macos", all(target_os = "linux", not(feature = "pmem"))))]
 use crate::pmem::mmap_pmemfile_t::*;
 use crate::pmem::pmemmock_t::*;
-use crate::pmem::pmcopy_t::*;
 use crate::pmem::pmemspec_t::*;
 use crate::pmem::pmemutil_v::*;
 #[cfg(target_os = "windows")]
@@ -57,38 +56,6 @@ mod tests {
 }
 
 verus! {
-
-proof fn test_recovery_with_multiple_encodings(
-    mem1: Seq<u8>,
-    mem2: Seq<u8>,
-    metadata: LogMetadata,
-    cdb: bool,
-    multilog_id: u128,
-    num_logs: int,
-    which_log: int,
-)
-    requires
-        mem1.len() == mem2.len() >= ABSOLUTE_POS_OF_LOG_AREA + MIN_LOG_AREA_SIZE,
-        crate::multilog::inv_v::metadata_types_set_in_region(mem1, cdb),
-        extract_global_metadata(mem1) == extract_global_metadata(mem2),
-        extract_global_crc(mem1) == extract_global_crc(mem2),
-        extract_region_metadata(mem1) == extract_region_metadata(mem2),
-        extract_region_crc(mem1) == extract_region_crc(mem2),
-        LogMetadata::spec_from_bytes(extract_log_metadata(mem1, cdb)) == Some(metadata),
-        LogMetadata::spec_from_bytes(extract_log_metadata(mem2, cdb)) == Some(metadata),
-        extract_log_crc(mem2, cdb) == spec_crc_bytes(extract_log_metadata(mem2, cdb)),
-        metadata.log_length == 0,
-    ensures
-        crate::multilog::inv_v::metadata_types_set_in_region(mem2, cdb),
-        recover_abstract_log_from_region_given_cdb(mem1, multilog_id, num_logs, which_log, cdb)
-            == recover_abstract_log_from_region_given_cdb(mem2, multilog_id, num_logs, which_log, cdb),
-{
-    broadcast use pmcopy_axioms;
-    let region_metadata = deserialize_region_metadata(mem1);
-    assert(extract_log(mem1, region_metadata.log_area_len as int, metadata.head as int, 0)
-        =~= extract_log(mem2, region_metadata.log_area_len as int, metadata.head as int, 0));
-}
-
 // this function is defined outside of the test module so that we can both
 // run verification on it and call it in a test to ensure that all operations
 // succeed

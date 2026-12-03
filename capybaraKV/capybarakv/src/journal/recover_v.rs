@@ -188,9 +188,9 @@ pub(super) open spec fn parse_journal_entry(entries_bytes: Seq<u8>) -> Option<(J
     }
     else {
         let addr_bytes = extract_section(entries_bytes, 0, u64::spec_size_of());
-        let addr = u64::spec_from_bytes(addr_bytes).unwrap();
+        let addr = u64::spec_from_bytes(addr_bytes);
         let length_bytes = extract_section(entries_bytes, u64::spec_size_of() as int, u64::spec_size_of());
-        let length = u64::spec_from_bytes(length_bytes).unwrap();
+        let length = u64::spec_from_bytes(length_bytes);
         let data_offset = u64::spec_size_of() + u64::spec_size_of();
         if data_offset + length > entries_bytes.len() {
             None

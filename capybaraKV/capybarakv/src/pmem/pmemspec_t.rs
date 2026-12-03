@@ -98,7 +98,7 @@ verus! {
     }
 
     pub open spec fn spec_crc_bytes(bytes: Seq<u8>) -> Seq<u8> {
-        vstd::bytes::spec_u64_to_le_bytes(spec_crc_u64(bytes))
+        spec_crc_u64(bytes).spec_to_bytes()
     }
 
     pub uninterp spec fn spec_crc_u64(bytes: Seq<u8>) -> u64;
@@ -157,7 +157,7 @@ verus! {
         requires 
             crc1_bytes@.len() == u64::spec_size_of(),
         ensures 
-            out <==> crc1_bytes@ == vstd::bytes::spec_u64_to_le_bytes(crc2),
+            out <==> crc1_bytes@ == crc2.spec_to_bytes(),
     {
         broadcast use pmcopy_axioms;
         assert(spec_u64_to_le_bytes(spec_u64_from_le_bytes(crc1_bytes@)) == crc1_bytes@) by {
@@ -367,11 +367,7 @@ verus! {
             ensures
                 final(self).inv(),
                 final(self).constants() == old(self).constants(),
-                ({
-                    let bytes = final(self)@.read_state.subrange(addr as int, addr + S::spec_size_of());
-                    &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                    &&& final(self)@.can_result_from_write(old(self)@, addr as int, bytes)
-                }),
+                final(self)@.can_result_from_write(old(self)@, addr as int, to_write.spec_to_bytes()),
         ;
 
         fn flush(&mut self)

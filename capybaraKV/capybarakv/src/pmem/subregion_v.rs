@@ -652,10 +652,7 @@ impl PoWERPersistentMemorySubregion
         requires
             self.inv(powerpm, perm),
             relative_addr + S::spec_size_of() <= self.end(),
-            S::bytes_parseable(self.view(powerpm).read_state.subrange(
-                relative_addr as int, relative_addr + S::spec_size_of())),
-            S::spec_from_bytes(self.view(powerpm).read_state.subrange(
-                relative_addr as int, relative_addr + S::spec_size_of())).unwrap() == true_val,
+            self.view(powerpm).read_state.subrange(relative_addr as int, relative_addr + S::spec_size_of()) == true_val.spec_to_bytes(),
         ensures
             match result {
                 Ok(bytes) => {
@@ -688,15 +685,13 @@ impl PoWERPersistentMemorySubregion
             self.inv(powerpm, perm),
             self.start() <= absolute_addr,
             absolute_addr + S::spec_size_of() <= self.end(),
-            S::bytes_parseable(self.view(powerpm).read_state.subrange(
-                absolute_addr - self.start(), absolute_addr + S::spec_size_of() - self.start())),
-            S::spec_from_bytes(self.view(powerpm).read_state.subrange(
-                absolute_addr - self.start(), absolute_addr + S::spec_size_of() - self.start())).unwrap() == true_val,
+            self.view(powerpm).read_state.subrange(absolute_addr - self.start(),
+                                                absolute_addr + S::spec_size_of() - self.start()) ==
+                true_val.spec_to_bytes(),
         ensures
             match result {
                 Ok(bytes) => {
-                    let true_bytes = self.view(powerpm).read_state.subrange(
-                        absolute_addr - self.start(), absolute_addr + S::spec_size_of() - self.start());
+                    let true_bytes = true_val.spec_to_bytes();
                     bytes_read_from_storage(bytes@, true_bytes, absolute_addr as int,
                                             powerpm.constants())
                 },
@@ -789,20 +784,21 @@ impl PoWERPersistentMemorySubregion
                 self.is_writable_relative_addr(i),
         ensures
             self.inv(powerpm, perm),
-            ({
-                let bytes = powerpm@.read_state.subrange(relative_addr + self.start(),
-                                                        relative_addr + self.start() + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                &&& self.view(powerpm).can_result_from_write(self.view(&*old(powerpm)), relative_addr as int, bytes)
-            }),
+            self.view(powerpm).can_result_from_write(self.view(&*old(powerpm)), relative_addr as int,
+                                                  to_write.spec_to_bytes()),
+            powerpm@.read_state.subrange(relative_addr + self.start(),
+                                      relative_addr + self.start() + S::spec_size_of()) == to_write.spec_to_bytes(),
     {
-        broadcast use group_can_result_from_write_effect;
-        assert forall |i: int| relative_addr + self.start() <= i < relative_addr + self.start() + S::spec_size_of()
-            implies #[trigger] self.is_writable_absolute_addr_fn()(i) by {
-            assert(self.is_writable_relative_addr(i - self.start()));
+        let ghost bytes = to_write.spec_to_bytes();
+        assert(bytes.len() == S::spec_size_of());
+        assert(forall |addr| #![trigger self.is_writable_absolute_addr_fn()(addr)]
+                   !self.is_writable_absolute_addr_fn()(addr) ==> !self.is_writable_relative_addr(addr - self.start()));
+        proof {
+            self.lemma_view_resulting_from_write_has_this_subregion_view_resulting_from_write_always();
+            self.lemma_state_resulting_from_partial_write_differs_only_where_this_allows_always();
+            broadcast use lemma_update_then_subrange_is_updated_bytes;
         }
-        self.serialize_and_write_absolute::<S, Perm, PMRegion>(
-            powerpm, relative_addr + self.start_, to_write, Tracked(perm));
+        powerpm.serialize_and_write::<Perm, _>(relative_addr + self.start_, to_write, Tracked(perm));
     }
 
     pub exec fn serialize_and_write_absolute<S, Perm, PMRegion>(
@@ -824,18 +820,18 @@ impl PoWERPersistentMemorySubregion
                 #[trigger] self.is_writable_absolute_addr_fn()(i),
         ensures
             self.inv(powerpm, perm),
-            ({
-                let bytes = powerpm@.read_state.subrange(absolute_addr as int, absolute_addr + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                &&& self.view(powerpm).can_result_from_write(self.view(&*old(powerpm)), absolute_addr - self.start(), bytes)
-            }),
+            self.view(powerpm).can_result_from_write(self.view(&*old(powerpm)), absolute_addr - self.start(),
+                                                  to_write.spec_to_bytes()),
+            powerpm@.read_state.subrange(absolute_addr as int, absolute_addr + S::spec_size_of()) ==
+                to_write.spec_to_bytes(),
     {
-        broadcast use group_can_result_from_write_effect;
+        let ghost bytes = to_write.spec_to_bytes();
         proof {
             self.lemma_view_resulting_from_write_has_this_subregion_view_resulting_from_write_always();
             self.lemma_state_resulting_from_partial_write_differs_only_where_this_allows_always();
+            broadcast use lemma_update_then_subrange_is_updated_bytes;
         }
-        powerpm.serialize_and_write::<Perm, S>(absolute_addr, to_write, Tracked(perm));
+        powerpm.serialize_and_write::<Perm, _>(absolute_addr, to_write, Tracked(perm));
     }
 
     pub proof fn lemma_reveal_opaque_inv<Perm, PMRegion>(
@@ -1548,19 +1544,21 @@ impl WritablePersistentMemorySubregion
         ensures
             pm@.len() == old(pm)@.len(),
             self.inv(pm),
-            ({
-                let bytes = pm@.read_state.subrange(relative_addr + self.start(),
-                                                    relative_addr + self.start() + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                &&& self.view(pm).can_result_from_write(self.view(&*old(pm)), relative_addr as int, bytes)
-            }),
+            self.view(pm).can_result_from_write(self.view(&*old(pm)), relative_addr as int,
+                                                to_write.spec_to_bytes()),
+            pm@.read_state.subrange(relative_addr + self.start(),
+                                    relative_addr + self.start() + S::spec_size_of()) == to_write.spec_to_bytes(),
     {
-        broadcast use group_can_result_from_write_effect;
-        assert forall |i: int| relative_addr + self.start() <= i < relative_addr + self.start() + S::spec_size_of()
-            implies #[trigger] self.is_writable_absolute_addr_fn()(i) by {
-            assert(self.is_writable_relative_addr(i - self.start()));
+        let ghost bytes = to_write.spec_to_bytes();
+        assert(bytes.len() == S::spec_size_of());
+        assert(forall |addr| #![trigger self.is_writable_absolute_addr_fn()(addr)]
+                   !self.is_writable_absolute_addr_fn()(addr) ==> !self.is_writable_relative_addr(addr - self.start()));
+        pm.serialize_and_write(relative_addr + self.start_, to_write);
+        proof {
+            self.lemma_view_resulting_from_write_has_this_subregion_view_resulting_from_write_always();
+            self.lemma_state_resulting_from_partial_write_differs_only_where_this_allows_always();
+            broadcast use lemma_update_then_subrange_is_updated_bytes;
         }
-        self.serialize_and_write_absolute(pm, relative_addr + self.start_, to_write);
     }
 
     pub exec fn serialize_and_write_absolute<S, PMRegion>(
@@ -1580,17 +1578,16 @@ impl WritablePersistentMemorySubregion
                 #[trigger] self.is_writable_absolute_addr_fn()(i),
         ensures
             self.inv(pm),
-            ({
-                let bytes = pm@.read_state.subrange(absolute_addr as int, absolute_addr + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                &&& self.view(pm).can_result_from_write(self.view(&*old(pm)), absolute_addr - self.start(), bytes)
-            }),
+            self.view(pm).can_result_from_write(self.view(&*old(pm)), absolute_addr - self.start(),
+                                                to_write.spec_to_bytes()),
+            pm@.read_state.subrange(absolute_addr as int, absolute_addr + S::spec_size_of()) == to_write.spec_to_bytes(),
     {
-        broadcast use group_can_result_from_write_effect;
+        let ghost bytes = to_write.spec_to_bytes();
         pm.serialize_and_write(absolute_addr, to_write);
         proof {
             self.lemma_view_resulting_from_write_has_this_subregion_view_resulting_from_write_always();
             self.lemma_state_resulting_from_partial_write_differs_only_where_this_allows_always();
+            broadcast use lemma_update_then_subrange_is_updated_bytes;
         }
     }
 
@@ -1763,15 +1760,18 @@ pub fn check_cdb_in_subregion<PM>(
         relative_cdb_addrs.no_duplicates(),
         ({
             let true_cdb_bytes = Seq::new(u64::spec_size_of() as nat, |i: int| subregion.view(pm_region).read_state[relative_cdb_addrs[i]]);
-            &&& (u64::spec_from_bytes(true_cdb_bytes) == Some(CDB_FALSE) ||
-                 u64::spec_from_bytes(true_cdb_bytes) == Some(CDB_TRUE))
+            let true_cdb = u64::spec_from_bytes(true_cdb_bytes);
+            &&& u64::bytes_parseable(true_cdb_bytes)
+            &&& true_cdb == CDB_FALSE || true_cdb == CDB_TRUE
             &&& subregion.maybe_corrupted_relative(cdb_c@, true_cdb_bytes, relative_cdb_addrs, pmc)
         })
     ensures
         ({
             let true_cdb_bytes = Seq::new(u64::spec_size_of() as nat, |i: int| subregion.view(pm_region).read_state[relative_cdb_addrs[i]]);
+            let true_cdb = u64::spec_from_bytes(true_cdb_bytes);
             match result {
-                Some(b) => u64::spec_from_bytes(true_cdb_bytes) == Some(if b { CDB_TRUE } else { CDB_FALSE }),
+                Some(b) => if b { true_cdb == CDB_TRUE }
+                           else { true_cdb == CDB_FALSE },
                 None => !pmc.impervious_to_corruption(),
             }
         })
@@ -1785,13 +1785,13 @@ pub fn check_cdb_in_subregion<PM>(
         if pmc.impervious_to_corruption() {
             pmc.maybe_corrupted_zero(cdb_c@, true_cdb_bytes);
         }
-        if !pmc.impervious_to_corruption() && (cdb_c@ == vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE) || cdb_c@ == vstd::bytes::spec_u64_to_le_bytes(CDB_TRUE)) {
+        if !pmc.impervious_to_corruption() && (cdb_c@ == CDB_FALSE.spec_to_bytes() || cdb_c@ == CDB_TRUE.spec_to_bytes()) {
             pmc.maybe_corrupted_cdb(cdb_c@, true_cdb_bytes, absolute_cdb_addrs);
         }  
     }
     
     let cdb_val = cdb_c.extract_cdb(Ghost(true_cdb_bytes), Ghost(absolute_cdb_addrs), Ghost(pmc));
-    assert(vstd::bytes::spec_u64_to_le_bytes(*cdb_val) == cdb_c@);
+    assert(cdb_val.spec_to_bytes() == cdb_c@);
 
     // If the read encoded CDB is one of the expected ones, translate
     // it into a boolean; otherwise, indicate corruption.
@@ -1807,7 +1807,7 @@ pub fn check_cdb_in_subregion<PM>(
             // This part of the proof can be flaky -- invoking this axiom helps stabilize it
             // by helping Z3 prove that the real CDB is neither valid value, which implies we are 
             // not impervious to corruption
-           axiom_u64_from_le_bytes(cdb_c@);
+           axiom_to_from_bytes::<u64>(*cdb_val);
         }
         None
     }

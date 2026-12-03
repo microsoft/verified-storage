@@ -113,7 +113,7 @@ where
             final(crc_digest).bytes_in_digest() ==
                 final(self).powerpm@.read_state.subrange(final(self).sm.journal_entries_start as int, next_pos as int),
     {
-        broadcast use pmcopy_axioms;
+        broadcast use axiom_bytes_len;
         broadcast use group_can_result_from_write_effect;
         
         let entry: &ConcreteJournalEntry = &self.entries.entries[current_entry_index];
@@ -126,11 +126,9 @@ where
         // First, write the `start` field of the entry, which is the address that the entry
         // is referring to, to the next position in the journal.
 
-        let start_bytes_owned = entry.start.copy_to_bytes();
-        let start_bytes = start_bytes_owned.as_slice();
         let tracked perm = perm_factory.grant_permission();
-        self.powerpm.write::<PermFactory::Perm>(current_pos, start_bytes, Tracked(perm));
-        crc_digest.write_bytes(start_bytes);
+        self.powerpm.serialize_and_write::<PermFactory::Perm, u64>(current_pos, &entry.start, Tracked(perm));
+        crc_digest.write(&entry.start);
         assert(crc_digest.bytes_in_digest() ==
                self.powerpm@.read_state.subrange(self.sm.journal_entries_start as int,
                                               current_pos + u64::spec_size_of())) by {
@@ -141,11 +139,9 @@ where
         // Next, write the `num_bytes` field of the entry.
     
         let num_bytes_addr = current_pos + size_of::<u64>() as u64;
-        let length_bytes_owned = num_bytes.copy_to_bytes();
-        let length_bytes = length_bytes_owned.as_slice();
         let tracked perm = perm_factory.grant_permission();
-        self.powerpm.write::<PermFactory::Perm>(num_bytes_addr, length_bytes, Tracked(perm));
-        crc_digest.write_bytes(length_bytes);
+        self.powerpm.serialize_and_write::<PermFactory::Perm, u64>(num_bytes_addr, &num_bytes, Tracked(perm));
+        crc_digest.write(&num_bytes);
         assert(crc_digest.bytes_in_digest() ==
                self.powerpm@.read_state.subrange(self.sm.journal_entries_start as int,
                                               num_bytes_addr + u64::spec_size_of())) by {
@@ -179,8 +175,8 @@ where
                    old(self).powerpm@.read_state.subrange(self.sm.journal_entries_start as int,
                                                      current_pos as int)) by {
             }
-            assert(new_entries_bytes =~= old_entries_bytes + vstd::bytes::spec_u64_to_le_bytes(entry.start)
-                                         + vstd::bytes::spec_u64_to_le_bytes(num_bytes) + entry.bytes_to_write@);
+            assert(new_entries_bytes =~= old_entries_bytes + entry.start.spec_to_bytes()
+                                         + num_bytes.spec_to_bytes() + entry.bytes_to_write@);
             assert(parse_journal_entries(new_entries_bytes) ==
                    Some(self.entries@.take(current_entry_index as int).push(entry@))) by {
                 lemma_parse_journal_entries_append(old_entries_bytes,
@@ -397,7 +393,7 @@ where
         let cdb = CDB_TRUE;
         
         let ghost desired_state = update_bytes(self.powerpm@.durable_state, self.sm.committed_cdb_start as int,
-                                               vstd::bytes::spec_u64_to_le_bytes(cdb));
+                                               cdb.spec_to_bytes());
         assert({
             &&& recover_journal(desired_state) matches Some(j)
             &&& j.constants == self.constants
@@ -413,13 +409,13 @@ where
 
         assert forall |s| #[trigger] can_result_from_partial_write(s, self.powerpm@.durable_state,
                                                               self.sm.committed_cdb_start as int,
-                                                              vstd::bytes::spec_u64_to_le_bytes(cdb))
+                                                              cdb.spec_to_bytes())
             implies perm.permits(self.powerpm@.durable_state, s) by {
             assert(s == self.powerpm@.durable_state || s == desired_state) by {
                 assert(self.sm.committed_cdb_start as int % const_persistence_chunk_size() == 0);
                 lemma_only_two_crash_states_introduced_by_aligned_chunk_write(s, self.powerpm@.durable_state,
                                                                               self.sm.committed_cdb_start as int,
-                                                                              vstd::bytes::spec_u64_to_le_bytes(cdb));
+                                                                              cdb.spec_to_bytes());
             }
         }
 
@@ -675,22 +671,6 @@ where
         }
     }
 
-    proof fn lemma_permission_factory_permits_recovery_equivalent_states<PermFactory>(perm_factory: PermFactory)
-        where
-            PermFactory: PermissionFactory<Seq<u8>>,
-        requires
-            forall|s1: Seq<u8>, s2: Seq<u8>| Self::recovery_equivalent_for_app(s1, s2)
-                ==> #[trigger] perm_factory.permits(s1, s2),
-        ensures
-            forall|s1: Seq<u8>, s2: Seq<u8>| spec_recovery_equivalent_for_app(s1, s2)
-                ==> #[trigger] perm_factory.permits(s1, s2),
-    {
-        assert forall|s1: Seq<u8>, s2: Seq<u8>| spec_recovery_equivalent_for_app(s1, s2)
-            implies #[trigger] perm_factory.permits(s1, s2) by {
-            Self::lemma_recover_doesnt_change_size(s1);
-        }
-    }
-
     pub exec fn commit<PermFactory, Perm>(&mut self, Tracked(perm_factory): Tracked<&PermFactory>, Tracked(perm): Tracked<Perm>) -> (result: Tracked<Perm::Completion>)
         where
             PermFactory: PermissionFactory<Seq<u8>>,
@@ -724,8 +704,9 @@ where
             Ghost(old(self)@.commit_state), Tracked(perm));
         assert(perm.completed(complete@));
         self.install_journal_entries_during_commit::<PermFactory>(Ghost(old(self)@.commit_state), Tracked(perm_factory));
-        proof {
-            Self::lemma_permission_factory_permits_recovery_equivalent_states(*perm_factory);
+        assert forall|s1: Seq<u8>, s2: Seq<u8>| spec_recovery_equivalent_for_app(s1, s2)
+                   implies #[trigger] perm_factory.permits(s1, s2) by {
+            Self::lemma_recover_doesnt_change_size(s1);
         }
         Self::clear_log::<PermFactory>(&mut self.powerpm, Tracked(perm_factory), self.vm, &self.sm);
         self.status = Ghost(JournalStatus::Quiescent);

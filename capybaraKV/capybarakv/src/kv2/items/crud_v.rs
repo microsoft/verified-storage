@@ -1,5 +1,4 @@
 #![allow(unused_imports)]
-use crate::pmem::crc_t::calculate_crc_bytes;
 use vstd::prelude::*;
 
 use crate::common::recover_v::*;
@@ -212,11 +211,9 @@ where
 
         let item_addr = row_addr + self.sm.row_item_start;
         let item_crc_addr = row_addr + self.sm.row_item_crc_start;
-        let item_bytes_owned = item.copy_to_bytes();
-        let item_bytes = item_bytes_owned.as_slice();
-        let item_crc = calculate_crc_bytes(item_bytes);
+        let item_crc = calculate_crc(item);
 
-        journal.write_slice::<PermFactory::Perm>(item_addr, item_bytes, Tracked(perm_factory.grant_permission()));
+        journal.write_object::<I, PermFactory::Perm>(item_addr, &item, Tracked(perm_factory.grant_permission()));
         journal.write_object::<u64, PermFactory::Perm>(item_crc_addr, &item_crc, Tracked(perm_factory.grant_permission()));
 
         let ghost disposition =

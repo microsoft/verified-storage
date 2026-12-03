@@ -197,11 +197,12 @@ impl PersistentMemoryRegion for FileBackedPersistentMemoryRegion {
 
         let ghost addrs = Seq::new(S::spec_size_of() as nat, |i: int| addr + i);
         let ghost true_bytes = self@.read_state.subrange(addr as int, addr + S::spec_size_of());
+        let ghost true_val = S::spec_from_bytes(true_bytes);
         let mut maybe_corrupted_val = MaybeCorruptedBytes::new();
 
         maybe_corrupted_val.copy_from_slice(
             pm_slice,
-            Ghost(true_bytes),
+            Ghost(true_val),
             Ghost(addrs),
             Ghost(self.constants()),
         );

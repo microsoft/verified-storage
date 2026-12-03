@@ -99,7 +99,7 @@ verus! {
     }
 
     pub open spec fn spec_crc_bytes(bytes: Seq<u8>) -> Seq<u8> {
-        spec_u64_to_le_bytes(spec_crc_u64(bytes))
+        spec_crc_u64(bytes).spec_to_bytes()
     }
 
     pub uninterp spec fn spec_crc_u64(bytes: Seq<u8>) -> u64;
@@ -149,8 +149,8 @@ verus! {
         requires 
             crc1@.len() == u64::spec_size_of()
         ensures 
-            out ==> crc1@ == spec_u64_to_le_bytes(crc2),
-            !out ==> crc1@ != spec_u64_to_le_bytes(crc2)
+            out ==> crc1@ == crc2.spec_to_bytes(),
+            !out ==> crc1@ != crc2.spec_to_bytes()
     {
         let crc1_u64 = u64_from_le_bytes(crc1);
         crc1_u64 == crc2
@@ -176,8 +176,8 @@ verus! {
             maybe_corrupted(cdb_c, cdb, addrs),
             all_elements_unique(addrs),
             cdb.len() == u64::spec_size_of(),
-            cdb_c == spec_u64_to_le_bytes(CDB_FALSE) || cdb_c == spec_u64_to_le_bytes(CDB_TRUE),
-            cdb == spec_u64_to_le_bytes(CDB_FALSE) || cdb == spec_u64_to_le_bytes(CDB_TRUE),
+            cdb_c == CDB_FALSE.spec_to_bytes() || cdb_c == CDB_TRUE.spec_to_bytes(),
+            cdb == CDB_FALSE.spec_to_bytes() || cdb == CDB_TRUE.spec_to_bytes(),
         ensures
             cdb_c == cdb
     {}
@@ -482,11 +482,8 @@ verus! {
             ensures
                 final(self).inv(),
                 final(self).constants() == old(self).constants(),
-                ({
-                    let bytes = final(self)@.flush().committed().subrange(addr as int, addr + S::spec_size_of());
-                    &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                    &&& final(self)@ == old(self)@.write(addr as int, bytes)
-                }),
+                final(self)@ == old(self)@.write(addr as int, to_write.spec_to_bytes()),
+                final(self)@.flush().committed().subrange(addr as int, addr + S::spec_size_of()) == to_write.spec_to_bytes(),
         ;
 
 
@@ -607,11 +604,7 @@ verus! {
             ensures
                 final(self).inv(),
                 final(self).constants() == old(self).constants(),
-                ({
-                    let bytes = final(self)@[index as int].flush().committed().subrange(addr as int, addr + S::spec_size_of());
-                    &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                    &&& final(self)@ == old(self)@.write(index as int, addr as int, bytes)
-                }),
+                final(self)@ == old(self)@.write(index as int, addr as int, to_write.spec_to_bytes()),
         ;
 
         fn flush(&mut self)

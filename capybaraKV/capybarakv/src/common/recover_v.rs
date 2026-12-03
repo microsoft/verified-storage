@@ -27,10 +27,11 @@ pub open spec fn recover_object<T>(s: Seq<u8>, start: int, crc_addr: int) -> Opt
         let object_bytes = extract_section(s, start, T::spec_size_of());
         let crc_bytes = extract_section(s, crc_addr, u64::spec_size_of());
         if {
+            &&& T::bytes_parseable(object_bytes)
             &&& u64::bytes_parseable(crc_bytes)
             &&& crc_bytes == spec_crc_bytes(object_bytes)
         } {
-            T::spec_from_bytes(object_bytes)
+            Some(T::spec_from_bytes(object_bytes))
         }
         else {
             None
@@ -48,7 +49,7 @@ pub open spec fn recover_cdb(s: Seq<u8>, addr: int) -> Option<bool>
     if 0 <= addr && addr + u64::spec_size_of() <= s.len() {
         let cdb_bytes = extract_section(s, addr, u64::spec_size_of());
         if u64::bytes_parseable(cdb_bytes) {
-            let cdb = u64::spec_from_bytes(cdb_bytes).unwrap();
+            let cdb = u64::spec_from_bytes(cdb_bytes);
             if cdb == CDB_FALSE {
                 Some(false)
             } else if cdb == CDB_TRUE {
@@ -111,7 +112,7 @@ pub exec fn exec_recover_object<PM, T>(pm: &PM, start: u64, crc_addr: u64) -> (r
         },
 {
     let ghost true_bytes = extract_section(pm@.read_state, start as int, T::spec_size_of());
-    let ghost true_x = T::spec_from_bytes(true_bytes).unwrap();
+    let ghost true_x = T::spec_from_bytes(true_bytes);
     let maybe_corrupted_x = match pm.read_aligned::<T>(start) {
         Ok(bytes) => bytes,
         Err(_) => { assert(false); return None; },

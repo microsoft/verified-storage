@@ -157,6 +157,27 @@ pub exec fn extend_vec_u8_from_slice(v: &mut Vec<u8>, s: &[u8])
     assert(v@ =~= old(v)@ + s@);
 }
 
+// Appends the little-endian encoding of `x` without allocating a temporary vector.
+#[inline]
+pub exec fn extend_vec_u8_from_u64(v: &mut Vec<u8>, x: u64)
+    ensures
+        final(v)@ == old(v)@ + x.spec_to_bytes(),
+{
+    broadcast use pmcopy_axioms;
+    v.push((x & 0xff) as u8);
+    v.push(((x >> 8) & 0xff) as u8);
+    v.push(((x >> 16) & 0xff) as u8);
+    v.push(((x >> 24) & 0xff) as u8);
+    v.push(((x >> 32) & 0xff) as u8);
+    v.push(((x >> 40) & 0xff) as u8);
+    v.push(((x >> 48) & 0xff) as u8);
+    v.push(((x >> 56) & 0xff) as u8);
+    proof {
+        vstd::bytes::spec_u64_to_le_bytes_to_open(x);
+    }
+    assert(v@ =~= old(v)@ + vstd::bytes::spec_u64_to_le_bytes(x));
+}
+
 
 // Proves that, given that `s` is finite, it contains `v` if and only if
 // `s.to_seq()` contains `v`.

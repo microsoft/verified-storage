@@ -108,17 +108,12 @@ impl<Perm, PMRegions> WriteRestrictedPersistentMemoryRegions<Perm, PMRegions>
             addr + S::spec_size_of() <= old(self)@[index as int].len(),
             old(self)@.no_outstanding_writes_in_range(index as int, addr as int, addr + S::spec_size_of()),
             // The key thing the caller must prove is that all crash states are authorized by `perm`
-            forall |bytes: Seq<u8>, s| S::spec_from_bytes(bytes) == Some(*to_write) &&
-                #[trigger] old(self)@.write(index as int, addr as int, bytes).can_crash_as(s)
-                  ==> perm@.check_permission(s),
+            forall |s| old(self)@.write(index as int, addr as int, to_write.spec_to_bytes()).can_crash_as(s)
+                  ==> #[trigger] perm@.check_permission(s),
         ensures
             final(self).inv(),
             final(self).constants() == old(self).constants(),
-            ({
-                let bytes = final(self)@[index as int].flush().committed().subrange(addr as int, addr + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                &&& final(self)@ == old(self)@.write(index as int, addr as int, bytes)
-            }),
+            final(self)@ == old(self)@.write(index as int, addr as int, to_write.spec_to_bytes()),
     {
         self.pm_regions.serialize_and_write(index, addr, to_write);
     }
@@ -233,17 +228,12 @@ impl<Perm, PMRegion> WriteRestrictedPersistentMemoryRegion<Perm, PMRegion>
             addr + S::spec_size_of() <= old(self)@.len(),
             old(self)@.no_outstanding_writes_in_range(addr as int, addr + S::spec_size_of()),
             // The key thing the caller must prove is that all crash states are authorized by `perm`
-            forall |bytes: Seq<u8>, s| S::spec_from_bytes(bytes) == Some(*to_write) &&
-                #[trigger] old(self)@.write(addr as int, bytes).can_crash_as(s)
-                  ==> perm@.check_permission(s),
+            forall |s| old(self)@.write(addr as int, to_write.spec_to_bytes()).can_crash_as(s)
+                  ==> #[trigger] perm@.check_permission(s),
         ensures
             final(self).inv(),
             final(self).constants() == old(self).constants(),
-            ({
-                let bytes = final(self)@.flush().committed().subrange(addr as int, addr + S::spec_size_of());
-                &&& S::spec_from_bytes(bytes) == Some(*to_write)
-                &&& final(self)@ == old(self)@.write(addr as int, bytes)
-            }),
+            final(self)@ == old(self)@.write(addr as int, to_write.spec_to_bytes()),
     {
         self.pm_region.serialize_and_write(addr, to_write);
     }

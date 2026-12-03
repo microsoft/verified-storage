@@ -1,4 +1,3 @@
-use crate::pmem::crc_t::calculate_crc_bytes;
 use vstd::prelude::*;
 use crate::pmem::pmcopy_t::*;
 use crate::pmem::pmemspec_t::*;
@@ -156,9 +155,7 @@ where
         jc: JournalConstants,
         addrs: AddressesForSetup,
         vm: JournalVersionMetadata,
-        sm: JournalStaticMetadata,
-        vm_bytes: Seq<u8>,
-        sm_bytes: Seq<u8>,
+        sm: JournalStaticMetadata
     )
         requires
             addrs.valid(jc.journal_capacity),
@@ -176,20 +173,18 @@ where
             sm.app_area_start == jc.app_area_start,
             sm.app_area_end == jc.app_area_end,
             sm.app_area_end == bytes.len(),
-            JournalVersionMetadata::spec_from_bytes(vm_bytes) == Some(vm),
-            JournalStaticMetadata::spec_from_bytes(sm_bytes) == Some(sm),
             ({
                 &&& bytes.subrange(spec_journal_version_metadata_start(),
-                                  spec_journal_version_metadata_end()) == vm_bytes
+                                  spec_journal_version_metadata_end()) == vm.spec_to_bytes()
                 &&& bytes.subrange(spec_journal_version_metadata_crc_start(),
                                   spec_journal_version_metadata_crc_end())
-                        == spec_crc_bytes(vm_bytes)
+                        == spec_crc_bytes(vm.spec_to_bytes())
                 &&& bytes.subrange(spec_journal_static_metadata_start(), spec_journal_static_metadata_end())
-                        == sm_bytes
+                        == sm.spec_to_bytes()
                 &&& bytes.subrange(spec_journal_static_metadata_crc_start(), spec_journal_static_metadata_crc_end())
-                        == spec_crc_bytes(sm_bytes)
+                        == spec_crc_bytes(sm.spec_to_bytes())
                 &&& extract_section(bytes, sm.committed_cdb_start as int, u64::spec_size_of())
-                    == vstd::bytes::spec_u64_to_le_bytes(CDB_FALSE)
+                    == u64::spec_to_bytes(CDB_FALSE)
             }),
         ensures ({
             &&& recover_journal(bytes) matches Some(j)
@@ -234,7 +229,6 @@ where
                 Err(_) => false,
             }
     {
-        reveal(spec_padding_needed);
         if jc.app_area_start > jc.app_area_end {
             return Err(JournalError::InvalidSetupParameters);
         }
@@ -272,9 +266,8 @@ where
             program_guid: JOURNAL_PROGRAM_GUID,
             version_number: JOURNAL_PROGRAM_VERSION_NUMBER,
         };
-        let vm_bytes = vm.copy_to_bytes();
-        let vm_crc = calculate_crc_bytes(vm_bytes.as_slice());
-        pm.write(addrs.journal_version_metadata_start, vm_bytes.as_slice());
+        pm.serialize_and_write(addrs.journal_version_metadata_start, &vm);
+        let vm_crc = calculate_crc(&vm);
         pm.serialize_and_write(addrs.journal_version_metadata_crc_start, &vm_crc);
         
         let sm = JournalStaticMetadata{
@@ -289,24 +282,15 @@ where
             app_area_start: jc.app_area_start,
             app_area_end: jc.app_area_end,
         };
-        let sm_bytes = sm.copy_to_bytes();
-        let sm_crc = calculate_crc_bytes(sm_bytes.as_slice());
-        pm.write(addrs.journal_static_metadata_start, sm_bytes.as_slice());
+        pm.serialize_and_write(addrs.journal_static_metadata_start, &sm);
+        let sm_crc = calculate_crc(&sm);
         pm.serialize_and_write(addrs.journal_static_metadata_crc_start, &sm_crc);
     
         let committed_cdb = CDB_FALSE;
         pm.serialize_and_write(addrs.committed_cdb_start, &committed_cdb);
     
         proof {
-            assert(pm@.read_state.subrange(spec_journal_version_metadata_start(),
-                                          spec_journal_version_metadata_end()) =~= vm_bytes@);
-            assert(pm@.read_state.subrange(spec_journal_version_metadata_crc_start(),
-                                          spec_journal_version_metadata_crc_end()) =~= spec_crc_bytes(vm_bytes@));
-            assert(pm@.read_state.subrange(spec_journal_static_metadata_start(),
-                                          spec_journal_static_metadata_end()) =~= sm_bytes@);
-            assert(pm@.read_state.subrange(spec_journal_static_metadata_crc_start(),
-                                          spec_journal_static_metadata_crc_end()) =~= spec_crc_bytes(sm_bytes@));
-            Self::lemma_setup_works(pm@.read_state, *jc, addrs, vm, sm, vm_bytes@, sm_bytes@);
+            Self::lemma_setup_works(pm@.read_state, *jc, addrs, vm, sm);
         }
     
         pm.flush();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::pmem::crc_t::{calculate_crc, calculate_crc_bytes};
+use crate::pmem::pmemutil_v::{calculate_crc, calculate_crc_bytes};
 use crate::pmem::pmcopy_t::*;
 use core::mem::{offset_of, size_of, MaybeUninit};
 use pmcopy::PmCopy;

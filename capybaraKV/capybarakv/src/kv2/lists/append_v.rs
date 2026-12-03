@@ -1,5 +1,4 @@
 #![allow(unused_imports)]
-use crate::pmem::crc_t::{calculate_crc, calculate_crc_bytes};
 use vstd::prelude::*;
 
 use crate::common::recover_v::*;
@@ -549,8 +548,8 @@ where
         let next_crc = calculate_crc(&new_row_addr);
 
         let mut bytes_to_write = Vec::<u8>::new();
-        extend_vec_u8_from_slice(&mut bytes_to_write, new_row_addr.copy_to_bytes().as_slice());
-        extend_vec_u8_from_slice(&mut bytes_to_write, next_crc.copy_to_bytes().as_slice());
+        extend_vec_u8_from_u64(&mut bytes_to_write, new_row_addr);
+        extend_vec_u8_from_u64(&mut bytes_to_write, next_crc);
 
         match journal.journal_write(next_addr, bytes_to_write) {
             Ok(()) => {},
@@ -700,8 +699,8 @@ where
         let next_crc = calculate_crc(&new_row_addr);
 
         let mut bytes_to_write = Vec::<u8>::new();
-        extend_vec_u8_from_slice(&mut bytes_to_write, new_row_addr.copy_to_bytes().as_slice());
-        extend_vec_u8_from_slice(&mut bytes_to_write, next_crc.copy_to_bytes().as_slice());
+        extend_vec_u8_from_u64(&mut bytes_to_write, new_row_addr);
+        extend_vec_u8_from_u64(&mut bytes_to_write, next_crc);
 
         match journal.journal_write(next_addr, bytes_to_write) {
             Ok(()) => {},
@@ -788,11 +787,9 @@ where
 
         let element_addr = row_addr + self.sm.row_element_start;
         let element_crc_addr = row_addr + self.sm.row_element_crc_start;
-        let element_bytes_owned = new_element.copy_to_bytes();
-        let element_bytes = element_bytes_owned.as_slice();
-        let element_crc = calculate_crc_bytes(element_bytes);
+        let element_crc = calculate_crc(&new_element);
 
-        journal.write_slice::<PermFactory::Perm>(element_addr, element_bytes, Tracked(perm_factory.grant_permission()));
+        journal.write_object::<L, PermFactory::Perm>(element_addr, &new_element, Tracked(perm_factory.grant_permission()));
         journal.write_object::<u64, PermFactory::Perm>(element_crc_addr, &element_crc, Tracked(perm_factory.grant_permission()));
 
         let next_addr = row_addr + self.sm.row_next_start;
@@ -810,8 +807,8 @@ where
         assert(self.internal_view().corresponds_to_durable_state(journal@.read_state, self.sm));
 
         proof {
-            lemma_writing_element_and_next_effect_on_recovery::<L>(
-                old(journal)@.commit_state, journal@.commit_state, row_addr, element_bytes@, 0u64, self.sm
+            lemma_writing_element_and_next_effect_on_recovery(
+                old(journal)@.commit_state, journal@.commit_state, row_addr, new_element, 0u64, self.sm
             );
         }
     }
