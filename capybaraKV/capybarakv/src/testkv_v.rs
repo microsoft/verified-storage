@@ -84,14 +84,6 @@ pub exec fn generate_fresh_id() -> (out: u128)
 // These definitions test PmCopy-generated static assertions for various different types
 #[repr(C)]
 #[derive(PmCopy, Copy)]
-union TestUnion {
-    a: u8,
-    b: u64,
-    c: u128
-}
-
-#[repr(C)]
-#[derive(PmCopy, Copy)]
 enum TestEnum1 {
     V1,
 }

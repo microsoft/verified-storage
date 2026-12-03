@@ -245,6 +245,7 @@ impl<L> ListTableInternalView<L>
                     self.tentative_mapping.as_snapshot().update_element_at_index(list_addr, new_head, idx, new_element)
             }),
     {
+        self.lemma_update_mapping_internally_consistent(list_addr, idx, new_element, sm);
         let new_self = self.update(list_addr, idx, new_element);
         let old_snapshot = self.tentative_mapping.as_snapshot();
         let new_snapshot = new_self.tentative_mapping.as_snapshot();
@@ -265,8 +266,6 @@ impl<L> ListTableInternalView<L>
             },
             _ => { assert(false); },
         }
-
-        assert(new_self.tentative_mapping.internally_consistent(sm));
     }
 
     proof fn lemma_update_mapping_internally_consistent(
@@ -295,7 +294,9 @@ impl<L> ListTableInternalView<L>
         ensures
             self.update(list_addr, idx, new_element).tentative_mapping.internally_consistent(sm),
     {
-        self.lemma_update_works(list_addr, idx, new_element, sm);
+        assert(self.free_list.last() > 0) by {
+            broadcast use group_validate_row_addr;
+        }
     }
 
     proof fn lemma_tentative_rows_are_valid(self, sm: ListTableStaticMetadata)

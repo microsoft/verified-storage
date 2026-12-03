@@ -29,7 +29,7 @@ use vstd::bytes;
 use vstd::bytes::*;
 use vstd::prelude::*;
 use vstd::layout::*;
-use crate::pmem::traits_t::{PmSized, PmSafe, ConstPmSized, UnsafeSpecPmSized};
+use crate::pmem::traits_t::{PmSized, PmSafe, PmSerialize, ConstPmSized, UnsafeSpecPmSized};
 
 use crc64fast::Digest;
 use pmcopy::pmcopy_primitive;
@@ -67,7 +67,7 @@ verus! {
     // the macros that derive `PmSized` and `PmSafe` require that the deriving
     // type be repr(C), as this is the best way to ensure a predictable in-memory
     // layout and size.
-    pub trait PmCopy : PmSized + SpecPmSized + Sized + PmSafe + Copy + CloneProof + EqProof {}
+    pub trait PmCopy : PmSized + SpecPmSized + Sized + PmSafe + PmSerialize + Copy + CloneProof + EqProof {}
 
     // PmCopyHelper is a subtrait of PmCopy that exists to provide a blanket
     // implementation of these methods for all PmCopy objects. 
@@ -95,11 +95,9 @@ verus! {
         #[verifier::external_body]
         exec fn copy_to_bytes(&self) -> (out: Vec<u8>)
         {
-            // TODO: Eliminate UB from reading potentially uninitialized padding.
-            // Keep the raw slice local and copy it before returning to verified code.
-            let ptr = self as *const Self as *const u8;
-            let bytes = unsafe { core::slice::from_raw_parts(ptr, Self::size_of() as usize) };
-            bytes.to_vec()
+            let mut bytes = Vec::with_capacity(Self::size_of());
+            crate::pmem::traits_t::for_each_serialized_chunk(self, |chunk| bytes.extend_from_slice(chunk));
+            bytes
         }
 
     }
@@ -185,8 +183,10 @@ verus! {
         #[verifier::external_body]
         pub exec fn new() -> (out: Self)
         {
+            let mut val = Box::<S>::new_uninit();
+            val.as_bytes_mut().fill(MaybeUninit::new(0));
             MaybeCorruptedBytes { 
-                val: Box::<S>::new_uninit()
+                val
             }
         }
 
@@ -245,19 +245,15 @@ verus! {
         }
 
 
-        // This method returns the `MaybeUninit` value stored in self as an immutable slice of 
-        // bytes. This is safe here because there are no invalid values of u8; even if the slice
-        // constitutes an invalid S, the returned &[u8] will be valid, so assuming that it is 
-        // initialized is safe. We use this method to obtain a concrete byte representation of
-        // for use in CRC checking.
+        // All bytes are initialized at construction and remain initialized when copied
+        // from a byte slice. The bytes need not represent a valid S until validation.
         #[verifier::external_body]
         pub exec fn as_slice(&self) -> (out: &[u8])
             ensures 
                 out@ == self@
         {
             let bytes = self.val.as_bytes();
-            // SAFETY: even if we haven't initialized the bytes, there are no invalid values of u8, so we can 
-            // safely assume that these bytes are initialized (even if the S may not be)
+            // SAFETY: construction and copy_from_slice_helper initialize every byte.
             unsafe { bytes.assume_init_ref() }
         }
 
@@ -284,8 +280,8 @@ verus! {
         // corruption by checking its own value directly; it does not have a separate CRC
         // to compare to. Thus, we need an initialized u64 representation of the CDB
         // prior to the corruption check, which we cannot obtain with `extract_init_val`.
-        // Since there are no invalid values of u64, it is always safe to assume that
-        // a u64 is initialized. We further require that we've previously durably initialized
+        // All bytes have been initialized, and every bit pattern is a valid u64.
+        // We further require that we've previously durably initialized
         // these bytes as one of the two valid CDB values, so this method cannot be used
         // on arbitrary u64s. 
         #[verifier::external_body]
@@ -303,8 +299,8 @@ verus! {
                 u64::spec_from_bytes(self@) == Some(*out),
                 self@.len() == u64::spec_size_of(),
         {
-            // SAFETY: there are not invalid u64 values, so it is safe to assume that any value we read
-            // from a CDB location can be treated as initialized. This function makes no promises about 
+            // SAFETY: all bytes are initialized, and there are no invalid u64 bit patterns.
+            // This function makes no promises about
             // the value of the CDB -- just that we can treat the view as equal to the output of this
             // function -- so we still have to check the CDB for corruption.
             unsafe { self.val.assume_init() }
