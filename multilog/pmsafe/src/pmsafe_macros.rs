@@ -1,5 +1,5 @@
 //! This file contains the implementation of derive macros
-//! for PmSafe and PmSized. These implementations are TRUSTED
+//! for PmSafe, PmSized, and PmSerialize. These implementations are TRUSTED
 //! and must be manually audited.
 
 use proc_macro::TokenStream;
@@ -59,6 +59,34 @@ pub fn check_pmsafe(ast: &syn::DeriveInput) -> TokenStream {
         {}
     };
     gen.into()
+}
+
+pub fn generate_pmserialize(ast: &syn::DeriveInput) -> TokenStream {
+    let name = &ast.ident;
+    if let Err(e) = check_repr_c(name, &ast.attrs) {
+        return e;
+    }
+    if let Err(e) = get_types(name, &ast.data) {
+        return e;
+    }
+    let syn::Data::Struct(data) = &ast.data else { unreachable!() };
+    let visits = data.fields.iter().map(|field| {
+        let member = field.ident.as_ref().unwrap();
+        let ty = &field.ty;
+        quote! {
+            <#ty as PmSerialize>::visit_initialized_bytes(
+                &self.#member,
+                &mut |offset, bytes| visit(core::mem::offset_of!(Self, #member) + offset, bytes),
+            );
+        }
+    });
+    quote! {
+        unsafe impl PmSerialize for #name {
+            fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+                #( #visits )*
+            }
+        }
+    }.into()
 }
 
 // This function checks whether the struct has the repr(C) attribute so that we can
@@ -197,14 +225,20 @@ pub fn generate_pmsized(ast: &syn::DeriveInput) -> TokenStream {
         exec_align_vec.push(new_tokens);
     }
 
-    // Since the executable implementation of alignment calculation requires a mutable value and/or a loop, it's not 
-    // straightforward to generate an identical spec function for it. Instead, we just create a sequence of all of the 
-    // alignments and find the maximum. If we ever want to prove that the alignment calculation is correct, the exec
-    // side code generation will have to include proof code.
+    // Mirror the unrolled maximum with immutable bindings so concrete alignments
+    // reduce without requiring sequence lemmas.
+    let spec_align_vec = types.iter().map(|ty| quote! {
+        let largest_alignment: ::vstd::prelude::nat =
+            if largest_alignment <= <#ty>::spec_align_of() {
+                <#ty>::spec_align_of()
+            } else {
+                largest_alignment
+            };
+    });
     let spec_alignment = quote! {
-        let alignment_seq: Seq<::vstd::prelude::nat> = seq![#(<#types>::spec_align_of(),)*];
-        let max: ::vstd::prelude::nat = alignment_seq.max_via(|x: ::vstd::prelude::nat, y: ::vstd::prelude::nat| x <= y);
-        max
+        let largest_alignment: ::vstd::prelude::nat = 0;
+        #( #spec_align_vec )*
+        largest_alignment
     };
 
     // This is the name of the constant that will perform the compile-time assertion that the calculated size of the struct
@@ -222,7 +256,7 @@ pub fn generate_pmsized(ast: &syn::DeriveInput) -> TokenStream {
                 {
                     let offset: ::vstd::prelude::nat = 0;
                     #( #spec_tokens_vec )*
-                    offset
+                    offset + spec_padding_needed(offset, Self::spec_align_of())
                 }      
 
                 open spec fn spec_align_of() -> ::vstd::prelude::nat 
@@ -241,7 +275,7 @@ pub fn generate_pmsized(ast: &syn::DeriveInput) -> TokenStream {
             const SIZE: usize = {
                 let offset: usize = 0;
                 #( #exec_tokens_vec )*
-                offset
+                offset + padding_needed(offset, Self::ALIGN)
             };
             const ALIGN: usize = {
                 let mut largest_alignment: usize = 0;
@@ -336,6 +370,17 @@ pub fn generate_pmsized_primitive(ty: &syn::Type) -> TokenStream {
 
     // Primitive types have hardcoded size and alignment values
     let gen = quote!{
+        unsafe impl PmSerialize for #ty {
+            fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+                // These primitives have no padding; every byte of a valid value is initialized.
+                let bytes = unsafe {
+                    core::slice::from_raw_parts(
+                        (self as *const Self).cast::<u8>(), core::mem::size_of::<Self>())
+                };
+                visit(0, bytes);
+            }
+        }
+
         ::vstd::prelude::verus!(
             impl SpecPmSized for #ty {
                 open spec fn spec_size_of() -> ::vstd::prelude::nat { #size as ::vstd::prelude::nat }

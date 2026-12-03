@@ -313,35 +313,7 @@ impl PersistentMemoryRegion for FileBackedPersistentMemoryRegion
         where
             S: PmCopy + Sized
     {
-        // TODO: Eliminate UB from copying potentially uninitialized padding.
-        let num_bytes: usize = S::size_of() as usize;
-
-        // SAFETY: The `offset` method is safe as long as both the start
-        // and resulting pointer are in bounds and the computed offset does
-        // not overflow `isize`. `addr` and `num_bytes` are unsigned and
-        // the precondition requires that `addr + num_bytes` is in bounds.
-        // The precondition does not technically prevent overflowing `isize`
-        // but the value is large enough (assuming a 64-bit architecture)
-        // that we will not violate this restriction in practice.
-        // TODO: put it in the precondition anyway
-        let addr_on_pm: *mut u8 = unsafe {
-            self.section.virt_addr.offset(addr.try_into().unwrap())
-        };
-
-        // convert the given &S to a pointer, then a slice of bytes
-        let s_pointer = to_write as *const S as *const u8;
-
-        // pmem_memcpy_nodrain() does a memcpy to PM with no cache line flushes or
-        // ordering; it makes no guarantees about durability. pmem_flush() does cache
-        // line flushes but does not use an ordering primitive, so updates are still
-        // not guaranteed to be durable yet.
-        unsafe {
-            pmem_memcpy_nodrain(
-                addr_on_pm as *mut c_void,
-                s_pointer as *const c_void,
-                num_bytes
-            );
-        }
+        crate::pmem::traits_t::with_serialized_bytes(to_write, |bytes| self.write(addr, bytes));
     }
 
     #[verifier::external_body]

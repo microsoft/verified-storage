@@ -31,6 +31,108 @@ use super::pmcopy_t::SpecPmSized;
 // for user-defined structures.
 pub unsafe trait PmSafe {}
 
+/// Visits initialized portions of a native representation without exposing padding.
+///
+/// # Safety
+///
+/// Implementations must visit every active, non-padding byte of `self`, with its
+/// actual value and native offset, in increasing, non-overlapping, in-bounds order.
+/// Visited slices must contain only initialized bytes. Only padding may be omitted.
+/// Implement through the audited derive macro, which supports named `repr(C)` structs.
+///
+/// ```
+/// use multilog::pmem::{pmcopy_t::*, traits_t::*};
+/// use vstd::prelude::*;
+/// #[repr(C)]
+/// #[derive(pmsafe::PmSafe, pmsafe::PmSized, pmsafe::PmSerialize, Copy, Clone)]
+/// struct Supported { small: u8, wide: u64, tail: u8 }
+/// impl PmCopy for Supported {}
+/// let bytes = Supported { small: 1, wide: 2, tail: 3 }.copy_to_bytes();
+/// assert_eq!(bytes.len(), core::mem::size_of::<Supported>());
+/// ```
+///
+/// Untagged unions cannot identify their initialized payload:
+/// ```compile_fail
+/// use multilog::pmem::{pmcopy_t::*, traits_t::*};
+/// use vstd::prelude::*;
+/// #[repr(C)]
+/// #[derive(pmsafe::PmSafe, pmsafe::PmSized, pmsafe::PmSerialize, Copy, Clone)]
+/// union Unsupported { small: u8, wide: u64 }
+/// ```
+///
+/// Rust-native `Option` and `Result` do not implement this trait:
+/// ```compile_fail
+/// use multilog::pmem::{pmcopy_t::*, traits_t::*};
+/// use vstd::prelude::*;
+/// #[repr(C)]
+/// #[derive(pmsafe::PmSafe, pmsafe::PmSized, pmsafe::PmSerialize, Copy, Clone)]
+/// struct Unsupported { value: Option<u64> }
+/// ```
+/// ```compile_fail
+/// use multilog::pmem::{pmcopy_t::*, traits_t::*};
+/// use vstd::prelude::*;
+/// #[repr(C)]
+/// #[derive(pmsafe::PmSafe, pmsafe::PmSized, pmsafe::PmSerialize, Copy, Clone)]
+/// struct Unsupported { value: Result<u64, u8> }
+/// ```
+pub unsafe trait PmSerialize: PmSafe + PmSized {
+    fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8]));
+}
+
+pub(crate) fn for_each_serialized_chunk<S: PmSerialize>(
+    value: &S,
+    mut consume: impl FnMut(&[u8]),
+) {
+    let size = S::size_of();
+    let zeros = [0u8; 64];
+    let mut position = 0;
+    value.visit_initialized_bytes(&mut |offset, bytes| {
+        assert!(position <= offset && offset <= size && bytes.len() <= size - offset);
+        while position < offset {
+            let len = (offset - position).min(zeros.len());
+            consume(&zeros[..len]);
+            position += len;
+        }
+        consume(bytes);
+        position += bytes.len();
+    });
+    while position < size {
+        let len = (size - position).min(zeros.len());
+        consume(&zeros[..len]);
+        position += len;
+    }
+}
+
+pub(crate) fn with_serialized_bytes<S: PmSerialize, R>(
+    value: &S,
+    consume: impl FnOnce(&[u8]) -> R,
+) -> R {
+    let mut storage = std::mem::MaybeUninit::<S>::uninit();
+    let bytes = storage.as_bytes_mut();
+    let mut position = 0;
+    for_each_serialized_chunk(value, |chunk| {
+        bytes[position..position + chunk.len()].write_copy_of_slice(chunk);
+        position += chunk.len();
+    });
+    assert_eq!(position, bytes.len());
+    // Every byte was written, including padding. Never move storage as S.
+    consume(unsafe { bytes.assume_init_ref() })
+}
+
+#[cfg(test)]
+#[path = "serialization_tests.rs"]
+mod serialization_tests;
+
+unsafe impl<T: PmSerialize, const N: usize> PmSerialize for [T; N] {
+    fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+        for (index, value) in self.iter().enumerate() {
+            value.visit_initialized_bytes(&mut |offset, bytes| {
+                visit(index * std::mem::size_of::<T>() + offset, bytes);
+            });
+        }
+    }
+}
+
 // Numeric types and arrays are all always PmSafe.
 // The PmSafe derive macro can derive PmSafe for any structure
 // that contains only PmSafe types.
@@ -63,6 +165,11 @@ verus! {
     #[verifier::external_trait_specification]
     pub trait ExPmSafe {
         type ExternalTraitSpecificationFor: PmSafe;
+    }
+
+    #[verifier::external_trait_specification]
+    pub trait ExPmSerialize: PmSafe + PmSized {
+        type ExternalTraitSpecificationFor: PmSerialize;
     }
 
     #[verifier::external_trait_specification]

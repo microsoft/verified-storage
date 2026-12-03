@@ -183,6 +183,7 @@ verus! {
             metadata_types_set_in_region(final(pm_regions)@[which_log as int].flush().committed(), false),
     {
         broadcast use pmcopy_axioms;
+        proof { lemma_metadata_sizes(); }
         reveal(spec_padding_needed);
 
         // Initialize global metadata and compute its CRC
@@ -283,6 +284,7 @@ verus! {
             !deserialize_and_check_log_cdb(final(pm_regions)@[0].flush().committed()).unwrap(),
     {
         broadcast use pmcopy_axioms;
+        proof { lemma_metadata_sizes(); }
         reveal(spec_padding_needed);
 
         // Initialize global metadata and compute its CRC

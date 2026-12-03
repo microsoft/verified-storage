@@ -82,8 +82,7 @@ verus! {
         }
     }
 
-    // Computes a CRC without making a byte copy. A separate serialization
-    // of a padded value may have different bytes and hence a different CRC.
+    // Streams initialized fields and zero padding without allocating a byte buffer.
     #[verifier::external_body]
     pub fn calculate_crc<S: PmCopy>(val: &S) -> (out: u64)
         ensures
@@ -92,11 +91,8 @@ verus! {
                 &&& out == #[trigger] spec_crc_u64(bytes)
             },
     {
-        // TODO: Eliminate UB from reading potentially uninitialized padding.
-        let ptr = val as *const S as *const u8;
-        let bytes = unsafe { core::slice::from_raw_parts(ptr, S::size_of() as usize) };
         let mut digest = Digest::new();
-        digest.write(bytes);
+        crate::pmem::traits_t::for_each_serialized_chunk(val, |bytes| digest.write(bytes));
         digest.sum64()
     }
 

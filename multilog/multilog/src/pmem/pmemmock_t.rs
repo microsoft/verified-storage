@@ -99,19 +99,7 @@ verus! {
             where
                 S: PmCopy + Sized
         {
-            // TODO: Eliminate UB from copying potentially uninitialized padding.
-            let addr_usize: usize = addr.try_into().unwrap();
-            let num_bytes: usize = S::size_of().try_into().unwrap();
-            let s_pointer = to_write as *const S;
-            let bytes_pointer = s_pointer as *const u8;
-            // SAFETY: `bytes_pointer` always points to `num_bytes` consecutive, initialized
-            // bytes because it was obtained by casting a regular Rust object reference
-            // to a raw pointer. The borrow checker will ensure that `to_write` is not modified
-            // by someone else during this function.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(bytes_pointer, num_bytes)
-            };
-            self.contents.splice(addr_usize..addr_usize+num_bytes, bytes.iter().cloned());
+            crate::pmem::traits_t::with_serialized_bytes(to_write, |bytes| self.write(addr, bytes));
         }
 
         #[verifier::external_body]
