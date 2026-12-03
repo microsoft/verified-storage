@@ -70,6 +70,7 @@ pub fn generate_pmserialize(ast: &syn::DeriveInput) -> TokenStream {
         return e;
     }
     let syn::Data::Struct(data) = &ast.data else { unreachable!() };
+    let types: Vec<_> = data.fields.iter().map(|field| &field.ty).collect();
     let visits = data.fields.iter().map(|field| {
         let member = field.ident.as_ref().unwrap();
         let ty = &field.ty;
@@ -82,7 +83,20 @@ pub fn generate_pmserialize(ast: &syn::DeriveInput) -> TokenStream {
     });
     quote! {
         unsafe impl PmSerialize for #name {
+            // Fields never overlap, so if their sizes sum to the struct's size, it has no padding.
+            const PADDING_FREE: bool = #( <#types as PmSerialize>::PADDING_FREE && )*
+                (0usize #( + core::mem::size_of::<#types>() )*) == core::mem::size_of::<Self>();
+
             fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+                if <Self as PmSerialize>::PADDING_FREE {
+                    // Every byte of a padding-free value is initialized.
+                    let bytes = unsafe {
+                        core::slice::from_raw_parts(
+                            (self as *const Self).cast::<u8>(), core::mem::size_of::<Self>())
+                    };
+                    visit(0, bytes);
+                    return;
+                }
                 #( #visits )*
             }
         }
@@ -371,6 +385,8 @@ pub fn generate_pmsized_primitive(ty: &syn::Type) -> TokenStream {
     // Primitive types have hardcoded size and alignment values
     let gen = quote!{
         unsafe impl PmSerialize for #ty {
+            const PADDING_FREE: bool = true;
+
             fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
                 // These primitives have no padding; every byte of a valid value is initialized.
                 let bytes = unsafe {

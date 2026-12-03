@@ -42,6 +42,29 @@ enum Fieldless {
     Positive = 42,
 }
 
+#[repr(C)]
+#[derive(PmCopy, Copy)]
+struct Dense {
+    id: u64,
+    kind: Fieldless,
+    count: u32,
+    data: [u8; 256],
+}
+
+#[repr(C)]
+#[derive(PmCopy, Copy)]
+struct PaddedArray {
+    tag: u8,
+    data: [u16; 8],
+    tail: u32,
+}
+
+fn chunk_count<S: PmSerialize>(value: &S) -> usize {
+    let mut count = 0;
+    value.visit_initialized_bytes(&mut |_, _| count += 1);
+    count
+}
+
 fn check_encoding<S: PmCopy>(value: &S, expected: &[u8]) {
     let check_bytes = |bytes: &[u8]| {
         assert_eq!(bytes, expected);
@@ -171,4 +194,47 @@ fn serialization_handles_fieldless_enums_and_initialized_read_buffers() {
     check_encoding(&Fieldless::Positive, &42i32.to_ne_bytes());
     let buffer = MaybeCorruptedBytes::<Padded>::new();
     assert_eq!(buffer.as_slice(), vec![0u8; size_of::<Padded>()]);
+}
+
+#[test]
+fn serialization_visits_padding_free_values_as_single_chunks() {
+    let value = Dense {
+        id: 0x0123_4567_89ab_cdef,
+        kind: Fieldless::Positive,
+        count: 0x89ab_cdef,
+        data: core::array::from_fn(|index| index as u8),
+    };
+    assert_eq!(chunk_count(&value), 1);
+    let expected = [
+        &value.id.to_ne_bytes()[..],
+        &42i32.to_ne_bytes(),
+        &value.count.to_ne_bytes(),
+        &value.data,
+    ]
+    .concat();
+    check_encoding(&value, &expected);
+
+    // The array is one chunk, but the padding before `tail` keeps the struct in pieces.
+    let value = PaddedArray {
+        tag: 0x11,
+        data: core::array::from_fn(|index| 0x0101 * index as u16),
+        tail: 0x2233_4455,
+    };
+    assert_eq!(chunk_count(&value), 3);
+    let mut expected = vec![0u8; size_of::<PaddedArray>()];
+    expected[offset_of!(PaddedArray, tag)] = 0x11;
+    let data_offset = offset_of!(PaddedArray, data);
+    let data: Vec<u8> = value.data.iter().flat_map(|element| element.to_ne_bytes()).collect();
+    expected[data_offset..data_offset + data.len()].copy_from_slice(&data);
+    let tail_offset = offset_of!(PaddedArray, tail);
+    expected[tail_offset..tail_offset + 4].copy_from_slice(&value.tail.to_ne_bytes());
+    check_encoding(&value, &expected);
+
+    assert_eq!(chunk_count(&Choice::Large([7; 32])), 2);
+    let padded = Padded {
+        small: 1,
+        wide: 2,
+        tail: 3,
+    };
+    assert_eq!(chunk_count(&[padded; 2]), 6);
 }

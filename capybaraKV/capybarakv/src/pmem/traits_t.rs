@@ -39,7 +39,9 @@ pub unsafe trait PmSafe {}
 /// Implementations must visit every active, non-padding byte of `self`, with its
 /// actual value and native offset, in increasing, non-overlapping, in-bounds order.
 /// Visited slices must contain only initialized bytes. Only padding and inactive
-/// enum payload bytes may be omitted. Implement through the audited derive macro.
+/// enum payload bytes may be omitted. `PADDING_FREE` may be `true` only if every
+/// byte of every valid value is initialized, which lets the whole value be visited
+/// as one chunk. Implement through the audited derive macro.
 ///
 /// `repr(C)` enums and recursively serializable fields are supported:
 /// ```
@@ -77,7 +79,20 @@ pub unsafe trait PmSafe {}
 /// struct Unsupported { value: Result<u64, u8> }
 /// ```
 pub unsafe trait PmSerialize: PmSafe + PmSized {
+    const PADDING_FREE: bool = false;
+
     fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8]));
+}
+
+fn padding_free_bytes<S: PmSerialize>(value: &S) -> Option<&[u8]> {
+    if S::PADDING_FREE {
+        // SAFETY: PmSerialize requires every byte of a PADDING_FREE value to be initialized.
+        Some(unsafe {
+            core::slice::from_raw_parts((value as *const S).cast::<u8>(), core::mem::size_of::<S>())
+        })
+    } else {
+        None
+    }
 }
 
 pub(crate) fn for_each_serialized_chunk<S: PmSerialize>(
@@ -108,6 +123,9 @@ pub(crate) fn with_serialized_bytes<S: PmSerialize, R>(
     value: &S,
     consume: impl FnOnce(&[u8]) -> R,
 ) -> R {
+    if let Some(bytes) = padding_free_bytes(value) {
+        return consume(bytes);
+    }
     let mut storage = std::mem::MaybeUninit::<S>::uninit();
     let bytes = storage.as_bytes_mut();
     let mut position = 0;
@@ -125,7 +143,14 @@ pub(crate) fn with_serialized_bytes<S: PmSerialize, R>(
 mod serialization_tests;
 
 unsafe impl<T: PmSerialize, const N: usize> PmSerialize for [T; N] {
+    // Elements are contiguous, so an array adds no padding beyond its elements'.
+    const PADDING_FREE: bool = T::PADDING_FREE;
+
     fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+        if let Some(bytes) = padding_free_bytes(self) {
+            visit(0, bytes);
+            return;
+        }
         for (index, value) in self.iter().enumerate() {
             value.visit_initialized_bytes(&mut |offset, bytes| {
                 visit(index * std::mem::size_of::<T>() + offset, bytes);

@@ -27,6 +27,33 @@ struct Nested {
 
 impl PmCopy for Nested {}
 
+#[repr(C)]
+#[derive(PmSafe, PmSized, PmSerialize, Copy, Clone, PartialEq)]
+struct Dense {
+    id: u64,
+    count: u32,
+    flags: [u8; 4],
+    data: [u8; 256],
+}
+
+impl PmCopy for Dense {}
+
+#[repr(C)]
+#[derive(PmSafe, PmSized, PmSerialize, Copy, Clone, PartialEq)]
+struct PaddedArray {
+    tag: u8,
+    data: [u16; 8],
+    tail: u32,
+}
+
+impl PmCopy for PaddedArray {}
+
+fn chunk_count<S: PmSerialize>(value: &S) -> usize {
+    let mut count = 0;
+    value.visit_initialized_bytes(&mut |_, _| count += 1);
+    count
+}
+
 fn check_encoding<S: PmCopy + PartialEq>(value: &S, expected: &[u8]) {
     let check_bytes = |bytes: &[u8]| {
         assert_eq!(bytes, expected);
@@ -98,6 +125,48 @@ fn serialization_initializes_struct_and_array_padding() {
 fn serialization_initializes_read_buffers() {
     let buffer = MaybeCorruptedBytes::<Padded>::new();
     assert_eq!(buffer.as_slice(), vec![0u8; size_of::<Padded>()]);
+}
+
+#[test]
+fn serialization_visits_padding_free_values_as_single_chunks() {
+    let value = Dense {
+        id: 0x0123_4567_89ab_cdef,
+        count: 0x89ab_cdef,
+        flags: [1, 2, 3, 4],
+        data: core::array::from_fn(|index| index as u8),
+    };
+    assert_eq!(chunk_count(&value), 1);
+    let expected = [
+        &value.id.to_ne_bytes()[..],
+        &value.count.to_ne_bytes(),
+        &value.flags,
+        &value.data,
+    ]
+    .concat();
+    check_encoding(&value, &expected);
+
+    // The array is one chunk, but the padding before `tail` keeps the struct in pieces.
+    let value = PaddedArray {
+        tag: 0x11,
+        data: core::array::from_fn(|index| 0x0101 * index as u16),
+        tail: 0x2233_4455,
+    };
+    assert_eq!(chunk_count(&value), 3);
+    let mut expected = vec![0u8; size_of::<PaddedArray>()];
+    expected[offset_of!(PaddedArray, tag)] = 0x11;
+    let data_offset = offset_of!(PaddedArray, data);
+    let data: Vec<u8> = value.data.iter().flat_map(|element| element.to_ne_bytes()).collect();
+    expected[data_offset..data_offset + data.len()].copy_from_slice(&data);
+    let tail_offset = offset_of!(PaddedArray, tail);
+    expected[tail_offset..tail_offset + 4].copy_from_slice(&value.tail.to_ne_bytes());
+    check_encoding(&value, &expected);
+
+    let padded = Padded {
+        small: 1,
+        wide: 2,
+        tail: 3,
+    };
+    assert_eq!(chunk_count(&[padded; 2]), 6);
 }
 
 #[test]

@@ -119,7 +119,20 @@ fn generate_serialization_for_struct(
 ) -> proc_macro2::TokenStream {
     quote! {
         unsafe impl PmSerialize for #name {
+            // Fields never overlap, so if their sizes sum to the struct's size, it has no padding.
+            const PADDING_FREE: bool = #( <#types as PmSerialize>::PADDING_FREE && )*
+                (0usize #( + core::mem::size_of::<#types>() )*) == core::mem::size_of::<Self>();
+
             fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+                if <Self as PmSerialize>::PADDING_FREE {
+                    // Every byte of a padding-free value is initialized.
+                    let bytes = unsafe {
+                        core::slice::from_raw_parts(
+                            (self as *const Self).cast::<u8>(), core::mem::size_of::<Self>())
+                    };
+                    visit(0, bytes);
+                    return;
+                }
                 #(
                     <#types as PmSerialize>::visit_initialized_bytes(
                         &self.#members,
@@ -462,6 +475,8 @@ fn generate_impls_for_fieldless_enum(
         impl PmCopy for #name {}
 
         unsafe impl PmSerialize for #name {
+            const PADDING_FREE: bool = true;
+
             fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
                 // A fieldless repr(C) enum contains only its initialized discriminant.
                 let bytes = unsafe {
@@ -1267,6 +1282,8 @@ pub fn generate_pmcopy_primitive(ty: &syn::Type) -> TokenStream {
     // Primitive types have hardcoded size and alignment values
     let gen = quote!{
         unsafe impl PmSerialize for #ty {
+            const PADDING_FREE: bool = true;
+
             fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
                 // These primitives have no padding, and every byte of a valid value is initialized.
                 let bytes = unsafe {
