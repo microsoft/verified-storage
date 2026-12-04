@@ -48,6 +48,15 @@ struct PaddedArray {
 
 impl PmCopy for PaddedArray {}
 
+#[repr(C)]
+#[derive(PmSafe, PmSized, PmSerialize, Copy, Clone)]
+struct LargePadded {
+    small: u8,
+    data: [u64; 32 * 1024],
+}
+
+impl PmCopy for LargePadded {}
+
 fn chunk_count<S: PmSerialize>(value: &S) -> usize {
     let mut count = 0;
     value.visit_initialized_bytes(&mut |_, _| count += 1);
@@ -125,6 +134,27 @@ fn serialization_initializes_struct_and_array_padding() {
 fn serialization_initializes_read_buffers() {
     let buffer = MaybeCorruptedBytes::<Padded>::new();
     assert_eq!(buffer.as_slice(), vec![0u8; size_of::<Padded>()]);
+}
+
+#[test]
+fn serialization_handles_large_padded_values_on_small_stack() {
+    let mut expected = vec![0xab; size_of::<LargePadded>()];
+    let mut value = Box::<LargePadded>::new_uninit();
+    value.as_bytes_mut().write_copy_of_slice(&expected);
+    // SAFETY: The fields contain only integers, so every bit pattern is valid.
+    let value = unsafe { value.assume_init() };
+    expected[1..offset_of!(LargePadded, data)].fill(0);
+
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            with_serialized_bytes(value.as_ref(), |bytes| {
+                assert_eq!(bytes, expected.as_slice());
+            });
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[test]

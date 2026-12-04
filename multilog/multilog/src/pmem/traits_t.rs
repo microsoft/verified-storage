@@ -128,7 +128,7 @@ pub(crate) fn with_serialized_bytes<S: PmSerialize, R>(
     if let Some(bytes) = padding_free_bytes(value) {
         return consume(bytes);
     }
-    let mut storage = std::mem::MaybeUninit::<S>::uninit();
+    let mut storage = Box::<S>::new_uninit();
     let bytes = storage.as_bytes_mut();
     let mut position = 0;
     for_each_serialized_chunk(value, |chunk| {
