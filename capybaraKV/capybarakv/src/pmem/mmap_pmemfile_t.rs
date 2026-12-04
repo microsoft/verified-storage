@@ -232,15 +232,7 @@ impl PersistentMemoryRegion for FileBackedPersistentMemoryRegion {
     #[verifier::external_body]
     #[allow(unused_variables)]
     fn serialize_and_write<S>(&mut self, addr: u64, to_write: &S) where S: PmCopy + Sized {
-        let addr = addr + self.section.offset as u64;
-        let num_bytes: usize = S::size_of() as usize;
-
-        // convert the given &S to a pointer, then a slice of bytes
-        let s_pointer = to_write as *const S as *const u8;
-        let s_slice = unsafe { std::slice::from_raw_parts(s_pointer, num_bytes) };
-
-        let mut mmf_borrowed = self.section.mmf.borrow_mut();
-        mmf_borrowed.mmap[addr as usize..addr as usize + num_bytes].copy_from_slice(s_slice);
+        crate::pmem::traits_t::with_serialized_bytes(to_write, |bytes| self.write(addr, bytes));
     }
 
     #[verifier::external_body]

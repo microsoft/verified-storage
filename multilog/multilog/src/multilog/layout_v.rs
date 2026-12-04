@@ -60,7 +60,7 @@ use crate::pmem::pmemspec_t::*;
 use crate::pmem::pmemutil_v::*;
 use crate::pmem::pmcopy_t::*;
 use crate::pmem::traits_t::*;
-use pmsafe::{PmSafe, PmSized};
+use pmsafe::{PmSafe, PmSized, PmSerialize};
 use super::util_v::*;
 use core::fmt::Debug;
 use vstd::bytes::*;
@@ -116,7 +116,7 @@ verus! {
     // These structs represent the different levels of metadata.
 
     #[repr(C)]
-    #[derive(PmSized, PmSafe, Copy, Clone, Default)]
+    #[derive(PmSized, PmSafe, PmSerialize, Copy, Clone, Default)]
     pub struct GlobalMetadata {
         pub version_number: u64,
         pub length_of_region_metadata: u64,
@@ -126,7 +126,7 @@ verus! {
     impl PmCopy for GlobalMetadata {}
 
     #[repr(C)]
-    #[derive(PmSized, PmSafe, Copy, Clone, Default)]
+    #[derive(PmSized, PmSafe, PmSerialize, Copy, Clone, Default)]
     pub struct RegionMetadata {
         pub num_logs: u32,
         pub which_log: u32,
@@ -139,7 +139,7 @@ verus! {
     impl PmCopy for RegionMetadata {}
 
     #[repr(C)]
-    #[derive(PmSized, PmSafe, Copy, Clone, Default)]
+    #[derive(PmSized, PmSafe, PmSerialize, Copy, Clone, Default)]
     pub struct LogMetadata {
         pub log_length: u64,
         pub _padding: u64,

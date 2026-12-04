@@ -203,7 +203,7 @@ where
 
         let cdb_addr = row_addr + self.sm.row_cdb_start;
         let cdb = CDB_TRUE;
-        let cdb_bytes = slice_to_vec(cdb.as_byte_slice());
+        let cdb_bytes = cdb.copy_to_bytes();
         match journal.journal_write(cdb_addr, cdb_bytes) {
             Ok(()) => {},
             Err(JournalError::NotEnoughSpace) => {
@@ -447,7 +447,7 @@ where
 
         let cdb_addr = row_addr + self.sm.row_cdb_start;
         let cdb = CDB_FALSE;
-        let cdb_bytes = vstd::slice::slice_to_vec(cdb.as_byte_slice());
+        let cdb_bytes = cdb.copy_to_bytes();
         match journal.journal_write(cdb_addr, cdb_bytes) {
             Ok(()) => {},
             Err(JournalError::NotEnoughSpace) => {
@@ -474,10 +474,9 @@ where
         let undo_record = KeyUndoRecord::UndoDelete{ row_addr, k: *k, rm };
         assert(self.internal_view().apply_undo_record(undo_record) =~= Some(old(self).internal_view()));
         self.undo_records.push(undo_record);
-        assert(self.internal_view().apply_undo_records(self.undo_records@, self.sm) ==
-               old(self).internal_view().apply_undo_records(old(self).undo_records@, self.sm)) by {
-            assert(self.undo_records@.drop_last() =~= old(self).undo_records@);
-            assert(self.undo_records@.last() =~= undo_record);
+        proof {
+            self.internal_view().lemma_apply_undo_records_after_push(
+                old(self).undo_records@, self.sm, undo_record, old(self).internal_view());
         }
 
         proof {
@@ -559,7 +558,7 @@ where
         self.status = Ghost(KeyTableStatus::Inconsistent);
 
         let metadata_addr = row_addr + self.sm.row_metadata_start;
-        let rm_bytes = slice_to_vec(new_rm.as_byte_slice());
+        let rm_bytes = new_rm.copy_to_bytes();
         match journal.journal_write(metadata_addr, rm_bytes) {
             Ok(()) => {},
             Err(JournalError::NotEnoughSpace) => {
@@ -577,7 +576,7 @@ where
 
         let rm_crc_addr = row_addr + self.sm.row_metadata_crc_start;
         let rm_crc = calculate_crc(&new_rm);
-        let rm_crc_bytes = slice_to_vec(rm_crc.as_byte_slice());
+        let rm_crc_bytes = rm_crc.copy_to_bytes();
         match journal.journal_write(rm_crc_addr, rm_crc_bytes) {
             Ok(()) => {},
             Err(JournalError::NotEnoughSpace) => {
@@ -673,10 +672,9 @@ where
         let undo_record = KeyUndoRecord::UndoUpdate{ row_addr, k: *k, former_rm: former_rm };
         assert(self.internal_view().apply_undo_record(undo_record) =~= Some(old(self).internal_view()));
         self.undo_records.push(undo_record);
-        assert(self.internal_view().apply_undo_records(self.undo_records@, self.sm) ==
-               old(self).internal_view().apply_undo_records(old(self).undo_records@, self.sm)) by {
-            assert(self.undo_records@.drop_last() =~= old(self).undo_records@);
-            assert(self.undo_records@.last() =~= undo_record);
+        proof {
+            self.internal_view().lemma_apply_undo_records_after_push(
+                old(self).undo_records@, self.sm, undo_record, old(self).internal_view());
         }
 
         self.status = Ghost(KeyTableStatus::Quiescent);

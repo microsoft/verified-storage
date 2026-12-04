@@ -12,7 +12,7 @@ log
 1. Clone Verus, from `https://github.com/verus-lang/verus`, as a sibling
    `verus` of this `verified-storage` repo.
 2. If you want to use the exact Verus repo commit that we last verified this
-   project with, run `git checkout 9ab45f5745cea3f82b89bb53ff6fd91c14ae6eda`
+   project with, run `git checkout 4fb31891059952eebdf6b7de542c8090a5235580`
    from the `verus` directory.
 3. Build Verus.
 

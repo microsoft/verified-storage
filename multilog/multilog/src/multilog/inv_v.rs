@@ -128,6 +128,9 @@ verus! {
     // revealing spec_padding_needed and save a little bit of time.
     pub proof fn lemma_metadata_sizes()
         ensures 
+            GlobalMetadata::spec_size_of() == LENGTH_OF_GLOBAL_METADATA,
+            RegionMetadata::spec_size_of() == LENGTH_OF_REGION_METADATA,
+            LogMetadata::spec_size_of() == LENGTH_OF_LOG_METADATA,
             ABSOLUTE_POS_OF_GLOBAL_METADATA + GlobalMetadata::spec_size_of() + u64::spec_size_of() < ABSOLUTE_POS_OF_LOG_AREA,
             ABSOLUTE_POS_OF_REGION_METADATA + RegionMetadata::spec_size_of() + u64::spec_size_of() < ABSOLUTE_POS_OF_LOG_AREA,
             ABSOLUTE_POS_OF_LOG_METADATA_FOR_CDB_FALSE + LogMetadata::spec_size_of() + u64::spec_size_of() < ABSOLUTE_POS_OF_LOG_AREA,
@@ -135,6 +138,7 @@ verus! {
             
     {
         reveal(spec_padding_needed);
+        assert(RegionMetadata::spec_size_of() == LENGTH_OF_REGION_METADATA) by (compute);
     }
 
     // This invariant says that there are no outstanding writes to the
@@ -239,6 +243,7 @@ verus! {
         ensures
             each_metadata_consistent_with_info(new_pm_region_view, multilog_id, num_logs, new_cdb, infos),
     {
+        lemma_metadata_sizes();
         reveal(spec_padding_needed);
 
         // The bytes in non-updated regions are unchanged and remain consistent after updating the CDB.
@@ -980,6 +985,7 @@ verus! {
         ensures 
             metadata_types_set(new_pm_regions_view.committed())
     {
+        lemma_metadata_sizes();
         reveal(spec_padding_needed);
         assert(log_index_trigger(0));
         lemma_establish_subrange_equivalence(old_pm_regions_view.committed()[0], new_pm_regions_view.committed()[0]);

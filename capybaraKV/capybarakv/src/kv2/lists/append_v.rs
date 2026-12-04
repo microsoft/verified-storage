@@ -548,8 +548,8 @@ where
         let next_crc = calculate_crc(&new_row_addr);
 
         let mut bytes_to_write = Vec::<u8>::new();
-        extend_vec_u8_from_slice(&mut bytes_to_write, new_row_addr.as_byte_slice());
-        extend_vec_u8_from_slice(&mut bytes_to_write, next_crc.as_byte_slice());
+        extend_vec_u8_from_u64(&mut bytes_to_write, new_row_addr);
+        extend_vec_u8_from_u64(&mut bytes_to_write, next_crc);
 
         match journal.journal_write(next_addr, bytes_to_write) {
             Ok(()) => {},
@@ -699,8 +699,8 @@ where
         let next_crc = calculate_crc(&new_row_addr);
 
         let mut bytes_to_write = Vec::<u8>::new();
-        extend_vec_u8_from_slice(&mut bytes_to_write, new_row_addr.as_byte_slice());
-        extend_vec_u8_from_slice(&mut bytes_to_write, next_crc.as_byte_slice());
+        extend_vec_u8_from_u64(&mut bytes_to_write, new_row_addr);
+        extend_vec_u8_from_u64(&mut bytes_to_write, next_crc);
 
         match journal.journal_write(next_addr, bytes_to_write) {
             Ok(()) => {},
