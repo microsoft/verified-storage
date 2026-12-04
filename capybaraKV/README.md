@@ -19,7 +19,7 @@ repo in the `osdi25-artifact` branch.
 1. Clone Verus, from `https://github.com/verus-lang/verus`, as a sibling
    `verus` of this `verified-storage` repo.
 2. If you want to use the exact Verus repo commit that we last verified this
-   project with, run `git checkout e0964d9157ea2fb77196d07c5b0b29582d7e792c`
+   project with, run `git checkout 4fb31891059952eebdf6b7de542c8090a5235580`
    from the `verus` directory.
 3. Build Verus.
 4. If you want to do line counting, run `cargo install tokei` and `pip install prettytable`.
