@@ -13,6 +13,35 @@ use rand::Rng;
 use std::convert::*;
 use vstd::prelude::*;
 
+#[cfg(test)]
+mod serialization_tests {
+    use super::*;
+    use crate::pmem::pmemutil_v::{calculate_crc, calculate_crc_bytes};
+    use crate::pmem::traits_t::*;
+    use pmcopy::PmCopy;
+
+    #[repr(C)]
+    #[derive(PmCopy, Copy)]
+    struct Padded {
+        small: u8,
+        wide: u64,
+    }
+
+    #[test]
+    fn serialization_writes_initialized_bytes_without_changing_neighbors() {
+        let value = Padded { small: 0xab, wide: 0x0123_4567_89ab_cdef };
+        let mut pm = VolatileMemoryMockingPersistentMemoryRegion::new(64);
+        pm.write(0, &[0x55; 64]);
+        pm.serialize_and_write(8, &value);
+        let bytes = pm.read_unaligned(0, 64).unwrap();
+        let expected = value.copy_to_bytes();
+        assert_eq!(&bytes[..8], &[0x55; 8]);
+        assert_eq!(&bytes[8..8 + expected.len()], expected.as_slice());
+        assert_eq!(&bytes[8 + expected.len()..], vec![0x55; 64 - 8 - expected.len()]);
+        assert_eq!(calculate_crc(&value), calculate_crc_bytes(&bytes[8..8 + expected.len()]));
+    }
+}
+
 verus! {
 
     // The `VolatileMemoryMockingPersistentMemoryRegion` struct
@@ -108,18 +137,7 @@ verus! {
             where
                 S: PmCopy + Sized
         {
-            let addr_usize: usize = addr.try_into().unwrap();
-            let num_bytes: usize = S::size_of().try_into().unwrap();
-            let s_pointer = to_write as *const S;
-            let bytes_pointer = s_pointer as *const u8;
-            // SAFETY: `bytes_pointer` always points to `num_bytes` consecutive, initialized
-            // bytes because it was obtained by casting a regular Rust object reference
-            // to a raw pointer. The borrow checker will ensure that `to_write` is not modified
-            // by someone else during this function.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(bytes_pointer, num_bytes)
-            };
-            self.contents.splice(addr_usize..addr_usize+num_bytes, bytes.iter().cloned());
+            crate::pmem::traits_t::with_serialized_bytes(to_write, |bytes| self.write(addr, bytes));
         }
 
         #[verifier::external_body]

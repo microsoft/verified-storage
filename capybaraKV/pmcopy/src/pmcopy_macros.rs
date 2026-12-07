@@ -19,7 +19,6 @@ enum LayoutType {
     UnnamedStruct(Vec<syn::Type>),
     FieldlessEnum(Vec<syn::Ident>),
     EnumWithFields(Vec<syn::Ident>, Vec<EnumVariantFields>),
-    Union(Vec<syn::Type>, Vec<syn::Ident>),
 }
 
 // This is the main function called by the PmCopy derive macro.
@@ -49,8 +48,8 @@ pub fn generate_pmcopy(ast: &syn::DeriveInput) -> TokenStream {
         LayoutType::NamedStruct(types, idents) => generate_impls_for_named_struct(&name, &types, &idents).into(),
         LayoutType::UnnamedStruct(types) => generate_impls_for_unnamed_struct(&name, &types).into(),
         LayoutType::FieldlessEnum(variants) => generate_impls_for_fieldless_enum(&name, &variants).into(),
-        LayoutType::EnumWithFields(variants, fields) => generate_impls_for_enum_with_fields(&name, &variants, &fields),
-        LayoutType::Union(types, idents) => generate_impls_for_union(&name, &types, &idents).into(),
+        LayoutType::EnumWithFields(variants, fields) =>
+            generate_impls_for_enum_with_fields(&name, &variants, &fields),
     }
 }
 
@@ -64,12 +63,16 @@ fn generate_impls_for_named_struct(
         Ok(pmcopy) => {
             let pmsized = generate_pmsized_for_structs(name, &types);
             let cloneproof = generate_clone_proof_for_named_structs(name, &names);
+            let members = names.iter().cloned().map(syn::Member::Named).collect::<Vec<_>>();
+            let serialize = generate_serialization_for_struct(name, &types, &members);
             let gen = quote!{
                 #pmcopy
 
                 #pmsized
 
                 #cloneproof
+
+                #serialize
 
                 impl PmCopy for #name {}
             };
@@ -88,6 +91,10 @@ fn generate_impls_for_unnamed_struct(
         Ok(pmcopy) => {
             let pmsized = generate_pmsized_for_structs(name, &types);
             let cloneproof = generate_clone_proof_for_unnamed_structs(name, &types);
+            let members = (0..types.len())
+                .map(|i| syn::Member::Unnamed(syn::Index::from(i)))
+                .collect::<Vec<_>>();
+            let serialize = generate_serialization_for_struct(name, &types, &members);
             let gen = quote!{
                 #pmcopy
 
@@ -95,11 +102,90 @@ fn generate_impls_for_unnamed_struct(
 
                 #cloneproof
 
+                #serialize
+
                 impl PmCopy for #name {}
             };
             gen
         }
         Err(e) => e.into(),
+    }
+}
+
+fn generate_serialization_for_struct(
+    name: &syn::Ident,
+    types: &[syn::Type],
+    members: &[syn::Member],
+) -> proc_macro2::TokenStream {
+    quote! {
+        unsafe impl PmSerialize for #name {
+            // Fields never overlap, so if their sizes sum to the struct's size, it has no padding.
+            const PADDING_FREE: bool = #( <#types as PmSerialize>::PADDING_FREE && )*
+                (0usize #( + core::mem::size_of::<#types>() )*) == core::mem::size_of::<Self>();
+
+            fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+                if <Self as PmSerialize>::PADDING_FREE {
+                    // Every byte of a padding-free value is initialized.
+                    let bytes = unsafe {
+                        core::slice::from_raw_parts(
+                            (self as *const Self).cast::<u8>(), core::mem::size_of::<Self>())
+                    };
+                    visit(0, bytes);
+                    return;
+                }
+                #(
+                    <#types as PmSerialize>::visit_initialized_bytes(
+                        &self.#members,
+                        &mut |offset, bytes| visit(core::mem::offset_of!(Self, #members) + offset, bytes),
+                    );
+                )*
+            }
+        }
+    }
+}
+
+fn generate_serialization_for_enum(
+    name: &syn::Ident,
+    variants: &[syn::Ident],
+    fields: &[EnumVariantFields],
+) -> proc_macro2::TokenStream {
+    let arms = variants.iter().zip(fields).map(|(variant, fields)| {
+        let (types, names) = match fields {
+            EnumVariantFields::Unit => return quote! { Self::#variant => {} },
+            EnumVariantFields::Named(types, names) => (types, Some(names)),
+            EnumVariantFields::Unnamed(types) => (types, None),
+        };
+        let bindings: Vec<_> = (0..types.len())
+            .map(|i| syn::Ident::new(&format!("__pmcopy_field_{i}"), variant.span()))
+            .collect();
+        let pattern = match names {
+            Some(names) => quote! { Self::#variant { #( #names: #bindings, )* } },
+            None => quote! { Self::#variant( #( #bindings, )* ) },
+        };
+        quote! {
+            #pattern => {
+                #(
+                    let field_offset = (#bindings as *const #types).addr()
+                        - (self as *const Self).addr();
+                    <#types as PmSerialize>::visit_initialized_bytes(
+                        #bindings,
+                        &mut |offset, bytes| visit(field_offset + offset, bytes),
+                    );
+                )*
+            }
+        }
+    });
+    quote! {
+        unsafe impl PmSerialize for #name {
+            fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+                // repr(C) stores an initialized tag first; its size is checked by the tag enum.
+                let tag = unsafe {
+                    core::slice::from_raw_parts((self as *const Self).cast::<u8>(), #C_ABI_ENUM_SIZE)
+                };
+                visit(0, tag);
+                match self { #( #arms, )* }
+            }
+        }
     }
 }
 
@@ -254,7 +340,7 @@ fn generate_pmsized_for_enums_with_fields(
 
     // generate the union of payload structs and impls for it
     let union_name = syn::Ident::new(&format!("{}FieldUnion", name.to_string()), name.span());
-    let union_impls = generate_impls_for_union(&union_name, &payload_struct_types, &lowercase_variant_names);
+    let union_impls = generate_pmsized_for_unions(&union_name, &payload_struct_types);
     let payload_union = quote! {
         verus!{
             #[repr(C)]
@@ -265,6 +351,10 @@ fn generate_pmsized_for_enums_with_fields(
         }
 
         #union_impls
+
+        impl Clone for #union_name {
+            fn clone(&self) -> Self { *self }
+        }
     };
 
     // generate the discriminant enum definition and impls
@@ -286,8 +376,8 @@ fn generate_pmsized_for_enums_with_fields(
     let final_struct_field_types = vec![syn::Type::Verbatim(quote! {#discriminant_enum_name} ), syn::Type::Verbatim(quote! {#union_name} )];
     
     let final_struct_name = syn::Ident::new(&format!("{}LayoutStruct", name.to_string()), name.span());
-    let final_struct_impls = generate_impls_for_named_struct(
-        &final_struct_name, &final_struct_field_types, &final_struct_field_names);
+    let final_struct_impls = generate_pmsized_for_structs(
+        &final_struct_name, &final_struct_field_types);
 
     let final_struct = quote! {
         verus!{
@@ -299,10 +389,15 @@ fn generate_pmsized_for_enums_with_fields(
         }
         
         #final_struct_impls
+
+        impl Clone for #final_struct_name {
+            fn clone(&self) -> Self { *self }
+        }
     };
 
     let static_assertions = generate_static_assertions(&name);
     let eq_and_clone_proof = generate_clone_and_eq_proofs_for_enum_with_fields(&name, variants, fields);
+    let serialize = generate_serialization_for_enum(name, variants, fields);
 
     // Now we can implement everything for the initial enum itself
     // using the structs and impls we have just generated.
@@ -336,6 +431,8 @@ fn generate_pmsized_for_enums_with_fields(
         #static_assertions
 
         #eq_and_clone_proof      
+
+        #serialize
     };
 
 
@@ -377,6 +474,19 @@ fn generate_impls_for_fieldless_enum(
 
         impl PmCopy for #name {}
 
+        unsafe impl PmSerialize for #name {
+            const PADDING_FREE: bool = true;
+
+            fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+                // A fieldless repr(C) enum contains only its initialized discriminant.
+                let bytes = unsafe {
+                    core::slice::from_raw_parts(
+                        (self as *const Self).cast::<u8>(), core::mem::size_of::<Self>())
+                };
+                visit(0, bytes);
+            }
+        }
+
         #eq_and_clone_proof
 
         #static_assertions
@@ -417,33 +527,6 @@ fn generate_impls_for_enum_with_fields(
             gen.into()
         }
         Err(e) => e,
-    }
-}
-
-fn generate_impls_for_union(
-    name: &syn::Ident,
-    types: &Vec<syn::Type>, 
-    names: &Vec<syn::Ident>
-) -> proc_macro2::TokenStream {
-    // Like structs, unions are only PmSafe if all of their fields
-    // are PmSafe.
-    let pmcopy = check_pmcopy(&name, &types);
-    match pmcopy {
-        Ok(pmcopy) => {
-            let pmsized = generate_pmsized_for_unions(name, types);
-            let cloneproof = generate_clone_and_eq_proofs_for_union(name, names);
-            let gen = quote! {
-                #pmcopy 
-
-                #pmsized 
-
-                #cloneproof 
-
-                impl PmCopy for #name {}
-            };
-            gen
-        }
-        Err(e) => e.into(),
     }
 }
 
@@ -596,22 +679,10 @@ fn get_types(name: &syn::Ident, data: &syn::Data) -> Result<LayoutType, TokenStr
                 Ok(LayoutType::FieldlessEnum(variant_vec))
             }
         }
-        syn::Data::Union(data) => {
-            let mut name_vec = Vec::new();
-            let mut type_vec = Vec::new();
-
-            let fields = &data.fields;
-            for field in fields.named.iter() {
-                let ty = &field.ty;
-                type_vec.push(ty.clone());
-                // The borrow checker is annoying about the fact that field.ident has type Option<Ident>,
-                // so we have to clone the ident to put it in the vector. We know that the ident is not 
-                // None because we've already established that the fields are named.
-                let name = field.ident.clone().unwrap();
-                name_vec.push(name);
-            }
-            Ok(LayoutType::Union(type_vec, name_vec))
-        }
+        syn::Data::Union(_) => Err(quote_spanned! {
+            name.span() =>
+            compile_error!("PmCopy cannot be derived for untagged unions; use a repr(C) enum instead.");
+        }.into()),
     }
 }
 
@@ -1065,38 +1136,6 @@ fn generate_clone_and_eq_proofs_for_enum_with_fields(
     gen
 }
 
-fn generate_clone_and_eq_proofs_for_union(
-    name: &syn::Ident,
-    idents: &Vec<syn::Ident>,
-) -> proc_macro2::TokenStream {
-    let eq_and_clone_spec = generate_eq_and_clone_specs(&name);
-
-    let gen = quote! {
-        impl Clone for #name {
-            fn clone(&self) -> Self 
-            {
-                *self
-            }
-        }
-
-        impl PartialEq for #name {
-            fn eq(&self, other: &Self) -> bool 
-            {
-                unsafe {
-                    match (self, other) {
-                        #( (#name { #idents: val0 }, # name { #idents: val1 }) => val0 == val1, )*
-                        (_, _) => false
-                    }
-                }
-            }
-        }
-
-        #eq_and_clone_spec
-    };
-
-    gen
-}
-
 fn generate_eq_and_clone_specs(name: &syn::Ident) -> proc_macro2::TokenStream {
     let clone_spec_name = syn::Ident::new(&format!("ex_{}_clone", name.to_string().to_lowercase()), name.span());
     let eq_spec_name = syn::Ident::new(&format!("ex_{}_eq", name.to_string().to_lowercase()), name.span());
@@ -1106,6 +1145,8 @@ fn generate_eq_and_clone_specs(name: &syn::Ident) -> proc_macro2::TokenStream {
 
         verus!{
             #[cfg(verus_keep_ghost)]
+            // The generated PartialEq implementation is outside verus! and audited with this macro.
+            #[verifier::assume_external_impl]
             impl ::vstd::std_specs::cmp::PartialEqSpecImpl for #name {
                 open spec fn obeys_eq_spec() -> bool {
                     true
@@ -1240,6 +1281,19 @@ pub fn generate_pmcopy_primitive(ty: &syn::Type) -> TokenStream {
 
     // Primitive types have hardcoded size and alignment values
     let gen = quote!{
+        unsafe impl PmSerialize for #ty {
+            const PADDING_FREE: bool = true;
+
+            fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+                // These primitives have no padding, and every byte of a valid value is initialized.
+                let bytes = unsafe {
+                    core::slice::from_raw_parts(
+                        (self as *const Self).cast::<u8>(), core::mem::size_of::<Self>())
+                };
+                visit(0, bytes);
+            }
+        }
+
         verus!{
             impl SpecPmSized for #ty {
                 open spec fn spec_size_of() -> ::vstd::prelude::nat { #size as ::vstd::prelude::nat }

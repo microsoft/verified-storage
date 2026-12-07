@@ -641,6 +641,23 @@ impl<K> KeyInternalView<K>
         }
     }
 
+    pub(super) proof fn lemma_apply_undo_records_after_push(
+        self,
+        records: Seq<KeyUndoRecord<K>>,
+        sm: KeyTableStaticMetadata,
+        record: KeyUndoRecord<K>,
+        former_self: Self,
+    )
+        requires
+            former_self.valid(sm),
+            self.apply_undo_record(record) == Some(former_self),
+        ensures
+            self.apply_undo_records(records.push(record), sm) == former_self.apply_undo_records(records, sm),
+    {
+        assert(records.push(record).last() == record);
+        assert(records.push(record).drop_last() == records);
+    }
+
     pub(super) open spec fn consistent_with_state(self, s: Seq<u8>, sm: KeyTableStaticMetadata) -> bool
     {
         &&& self.memory_mapping.valid(sm)

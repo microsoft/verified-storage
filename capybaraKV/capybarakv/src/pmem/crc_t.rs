@@ -25,6 +25,21 @@ verus! {
         digest: Digest
     }
 
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::pmem::pmemutil_v::{calculate_crc, calculate_crc_bytes};
+
+        #[test]
+        fn crc_and_copy_match_integer_encoding() {
+            for value in [0u64, 1, 0x0123_4567_89ab_cdef, u64::MAX] {
+                let bytes = value.to_le_bytes();
+                assert_eq!(value.copy_to_bytes().as_slice(), bytes.as_slice());
+                assert_eq!(calculate_crc(&value), calculate_crc_bytes(bytes.as_slice()));
+            }
+        }
+    }
+
     // A structure for obtaining CRCs of byte sequences and/or
     // PmCopy objects and writing proofs about them.
     pub struct CrcDigest
@@ -45,8 +60,7 @@ verus! {
         #[verifier::external_body]
         pub fn new() -> (output: Self)
             ensures
-                output.bytes_in_digest() == Seq::<u8>::empty()
-,
+                output.bytes_in_digest() == Seq::<u8>::empty(),
         {
             Self {
                 digest: ExternalDigest{ digest: Digest::new() },
@@ -63,21 +77,12 @@ verus! {
             ensures
                 final(self).bytes_in_digest() == old(self).bytes_in_digest() + val.spec_to_bytes(),
         {
-            // Cast `val` to bytes, then add them to the digest.
+            // Stream initialized fields and zeroed padding into the digest.
             // The crc64fast crate that we use computes the CRC iteratively and does
             // not store copies of the bytes we write to the digest, so this
-            // will (hopefully) not incur any copying beyond what is directly
-            // necessary to compute the CRC.
-            let num_bytes: usize = S::size_of().try_into().unwrap();
-            let s_pointer = val as *const S;
-            let bytes_pointer = s_pointer as *const u8;
-            // SAFETY: `bytes_pointer` always points to `num_bytes` consecutive, initialized
-            // bytes because it was obtained by casting a regular Rust object reference
-            // to a raw pointer.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(bytes_pointer, num_bytes)
-            };
-            self.digest.digest.write(bytes);
+            // does not allocate a byte buffer.
+            let digest = &mut self.digest.digest;
+            crate::pmem::traits_t::for_each_serialized_chunk(val, |bytes| digest.write(bytes));
         }
 
         // Writes a slice of bytes to the digest and updates the ghost state

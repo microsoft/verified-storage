@@ -123,7 +123,34 @@ where
             final(self).write_postconditions(*old(self), addr, object.spec_to_bytes()),
     {
         broadcast use pmcopy_axioms;
-        self.write_slice::<Perm>(addr, object.as_byte_slice(), Tracked(perm))
+        broadcast use broadcast_seqs_match_in_range_can_narrow_range;
+        broadcast use broadcast_update_bytes_effect;
+        broadcast use group_can_result_from_write_effect;
+
+        let ghost bytes_to_write = object.spec_to_bytes();
+        proof {
+            assert forall|s| can_result_from_partial_write(s, self.powerpm@.durable_state, addr as int, bytes_to_write)
+                implies #[trigger] perm.permits(self.powerpm@.durable_state, s) by {
+                assert(seqs_match_except_in_range(s, self.powerpm@.durable_state, addr as int,
+                                                  addr + bytes_to_write.len()));
+            }
+        }
+        self.powerpm.serialize_and_write::<Perm, S>(addr, object, Tracked(perm));
+        assert({
+            &&& apply_journal_entries(self.powerpm@.read_state, self.entries@, self.sm) == Some(self@.commit_state)
+            &&& self@.commit_state == update_bytes(old(self)@.commit_state, addr as int, bytes_to_write)
+        }) by {
+            lemma_apply_journal_entries_some_iff_journal_entries_valid(old(self).powerpm@.read_state, self.entries@,
+                                                                       self.sm);
+            assert forall|i: int| #![trigger self.journaled_addrs@.contains(i)]
+                addr <= i < addr + bytes_to_write.len() implies !self.journaled_addrs@.contains(i) by {
+                assert(self.journaled_addrs@.contains(i) <==> old(self)@.journaled_addrs.contains(i)); // trigger
+            }
+            lemma_apply_journal_entries_commutes_with_update_bytes(
+                old(self).powerpm@.read_state, self.entries@, self.journaled_addrs@, addr as int,
+                bytes_to_write, self.sm
+            );
+        }
     }
 
     pub exec fn journal_write(

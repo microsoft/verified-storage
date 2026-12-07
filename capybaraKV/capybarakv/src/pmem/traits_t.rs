@@ -32,6 +32,136 @@ use super::pmcopy_t::SpecPmSized;
 // for user-defined structures.
 pub unsafe trait PmSafe {}
 
+/// Visits initialized portions of a native representation without exposing padding.
+///
+/// # Safety
+///
+/// Implementations must visit every active, non-padding byte of `self`, with its
+/// actual value and native offset, in increasing, non-overlapping, in-bounds order.
+/// Visited slices must contain only initialized bytes. Only padding and inactive
+/// enum payload bytes may be omitted. Which bytes are visited must depend only on
+/// the value, so the serialized bytes (with omitted bytes zeroed) are a function
+/// of the value; `PmCopyHelper::spec_to_bytes` relies on this. `PADDING_FREE` may
+/// be `true` only if every byte of every valid value is initialized, which lets
+/// the whole value be visited as one chunk. Implement through the audited derive
+/// macro.
+///
+/// `repr(C)` enums and recursively serializable fields are supported:
+/// ```
+/// use capybarakv::pmem::{pmcopy_t::*, traits_t::*};
+/// use vstd::prelude::*;
+/// #[repr(C)]
+/// #[derive(pmcopy::PmCopy, Copy)]
+/// enum Supported { Empty, Value { small: u8, wide: u64 } }
+/// let bytes = Supported::Value { small: 1, wide: 2 }.copy_to_bytes();
+/// assert_eq!(bytes.len(), core::mem::size_of::<Supported>());
+/// ```
+///
+/// Untagged unions cannot identify their initialized payload:
+/// ```compile_fail
+/// use capybarakv::pmem::{pmcopy_t::*, traits_t::*};
+/// use vstd::prelude::*;
+/// #[repr(C)]
+/// #[derive(pmcopy::PmCopy, Copy)]
+/// union Unsupported { small: u8, wide: u64 }
+/// ```
+///
+/// Rust-native `Option` and `Result` do not implement this trait:
+/// ```compile_fail
+/// use capybarakv::pmem::{pmcopy_t::*, traits_t::*};
+/// use vstd::prelude::*;
+/// #[repr(C)]
+/// #[derive(pmcopy::PmCopy, Copy)]
+/// struct Unsupported { value: Option<u64> }
+/// ```
+/// ```compile_fail
+/// use capybarakv::pmem::{pmcopy_t::*, traits_t::*};
+/// use vstd::prelude::*;
+/// #[repr(C)]
+/// #[derive(pmcopy::PmCopy, Copy)]
+/// struct Unsupported { value: Result<u64, u8> }
+/// ```
+pub unsafe trait PmSerialize: PmSafe + PmSized {
+    const PADDING_FREE: bool = false;
+
+    fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8]));
+}
+
+fn padding_free_bytes<S: PmSerialize>(value: &S) -> Option<&[u8]> {
+    if S::PADDING_FREE {
+        // SAFETY: PmSerialize requires every byte of a PADDING_FREE value to be initialized.
+        Some(unsafe {
+            core::slice::from_raw_parts((value as *const S).cast::<u8>(), core::mem::size_of::<S>())
+        })
+    } else {
+        None
+    }
+}
+
+pub(crate) fn for_each_serialized_chunk<S: PmSerialize>(
+    value: &S,
+    mut consume: impl FnMut(&[u8]),
+) {
+    let size = S::size_of();
+    let zeros = [0u8; 64];
+    let mut position = 0;
+    value.visit_initialized_bytes(&mut |offset, bytes| {
+        assert!(position <= offset && offset <= size && bytes.len() <= size - offset);
+        while position < offset {
+            let len = (offset - position).min(zeros.len());
+            consume(&zeros[..len]);
+            position += len;
+        }
+        consume(bytes);
+        position += bytes.len();
+    });
+    while position < size {
+        let len = (size - position).min(zeros.len());
+        consume(&zeros[..len]);
+        position += len;
+    }
+}
+
+pub(crate) fn with_serialized_bytes<S: PmSerialize, R>(
+    value: &S,
+    consume: impl FnOnce(&[u8]) -> R,
+) -> R {
+    if let Some(bytes) = padding_free_bytes(value) {
+        return consume(bytes);
+    }
+    let mut storage = Box::<S>::new_uninit();
+    let bytes = storage.as_bytes_mut();
+    let mut position = 0;
+    for_each_serialized_chunk(value, |chunk| {
+        bytes[position..position + chunk.len()].write_copy_of_slice(chunk);
+        position += chunk.len();
+    });
+    assert_eq!(position, bytes.len());
+    // Every byte was written, including padding. Never move storage as S.
+    consume(unsafe { bytes.assume_init_ref() })
+}
+
+#[cfg(test)]
+#[path = "serialization_tests.rs"]
+mod serialization_tests;
+
+unsafe impl<T: PmSerialize, const N: usize> PmSerialize for [T; N] {
+    // Elements are contiguous, so an array adds no padding beyond its elements'.
+    const PADDING_FREE: bool = T::PADDING_FREE;
+
+    fn visit_initialized_bytes(&self, visit: &mut dyn FnMut(usize, &[u8])) {
+        if let Some(bytes) = padding_free_bytes(self) {
+            visit(0, bytes);
+            return;
+        }
+        for (index, value) in self.iter().enumerate() {
+            value.visit_initialized_bytes(&mut |offset, bytes| {
+                visit(index * std::mem::size_of::<T>() + offset, bytes);
+            });
+        }
+    }
+}
+
 // Numeric types and arrays are all always PmSafe.
 // The PmSafe derive macro can derive PmSafe for any structure
 // that contains only PmSafe types.
@@ -64,6 +194,11 @@ verus! {
     #[verifier::external_trait_specification]
     pub trait ExPmSafe {
         type ExternalTraitSpecificationFor: PmSafe;
+    }
+
+    #[verifier::external_trait_specification]
+    pub trait ExPmSerialize: PmSafe + PmSized {
+        type ExternalTraitSpecificationFor: PmSerialize;
     }
 
     #[verifier::external_trait_specification]
