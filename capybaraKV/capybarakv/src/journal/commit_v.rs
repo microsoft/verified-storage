@@ -10,6 +10,7 @@ use super::entry_v::*;
 use super::impl_v::*;
 use super::inv_v::*;
 use super::recover_v::*;
+use super::spec_v::*;
 
 verus! {
 
@@ -277,6 +278,127 @@ where
         crc_digest.sum64()
     }
 
+    // Writing to the journal metadata area (journal length, its CRC, and
+    // the journal entries CRC) doesn't affect recovery when the journal
+    // isn't committed, so any crash state such a write can produce is
+    // recovery-equivalent for the app.
+    proof fn lemma_partial_write_to_journal_metadata_preserves_recovery(
+        s1: Seq<u8>,
+        s2: Seq<u8>,
+        addr: int,
+        bytes: Seq<u8>,
+        vm: JournalVersionMetadata,
+        sm: JournalStaticMetadata,
+        constants: JournalConstants,
+    )
+        requires
+            recovers_to(s1, vm, sm, constants),
+            can_result_from_partial_write(s2, s1, addr, bytes),
+            sm.journal_length_start <= addr,
+            addr + bytes.len() <= sm.journal_entries_start,
+        ensures
+            recovers_to(s2, vm, sm, constants),
+            seqs_match_in_range(s1, s2, sm.app_area_start as int, sm.app_area_end as int),
+            Self::recovery_equivalent_for_app(s1, s2),
+    {
+        broadcast use broadcast_can_result_from_partial_write_effect_on_subranges;
+        assert(seqs_match_except_in_range(s1, s2, sm.journal_length_start as int, sm.journal_entries_end as int));
+        lemma_recovery_doesnt_depend_on_journal_contents_when_uncommitted(s1, s2, vm, sm, constants);
+    }
+
+    // Once the journal length, its CRC, and the journal entries CRC have
+    // been written after the journal entries, both the journal length and
+    // the journal entries are recoverable.
+    proof fn lemma_journal_recoverable_after_writing_metadata(
+        s: Seq<u8>,
+        vm: JournalVersionMetadata,
+        sm: JournalStaticMetadata,
+        journal_length: u64,
+        journal_length_crc: u64,
+        journal_entries_crc: u64,
+        entries: Seq<JournalEntry>,
+    )
+        requires
+            validate_static_metadata(sm, vm),
+            sm.app_area_end == s.len(),
+            sm.journal_entries_start + journal_length <= sm.journal_entries_end,
+            journal_length_crc == spec_crc_u64(journal_length.spec_to_bytes()),
+            journal_entries_crc ==
+                spec_crc_u64(extract_section(s, sm.journal_entries_start as int, journal_length as nat)),
+            parse_journal_entries(extract_section(s, sm.journal_entries_start as int, journal_length as nat))
+                == Some(entries),
+        ensures ({
+            let s2 = update_bytes(s, sm.journal_length_start as int, journal_length.spec_to_bytes());
+            let s3 = update_bytes(s2, sm.journal_length_crc_start as int, journal_length_crc.spec_to_bytes());
+            let s4 = update_bytes(s3, sm.journal_entries_crc_start as int, journal_entries_crc.spec_to_bytes());
+            &&& recover_journal_length(s4, sm) == Some(journal_length)
+            &&& recover_journal_entries(s4, sm, journal_length) == Some(entries)
+        }),
+    {
+        broadcast use group_update_bytes_effect;
+        broadcast use pmcopy_axioms;
+    }
+
+    // Writes one `u64` field of the journal metadata (the journal length,
+    // its CRC, or the journal entries CRC) to `addr`.
+    #[inline]
+    exec fn write_journal_metadata_field<PermFactory>(
+        &mut self,
+        addr: u64,
+        value: u64,
+        Tracked(perm_factory): Tracked<&PermFactory>,
+    )
+        where
+            PermFactory: PermissionFactory<Seq<u8>>,
+        requires
+            old(self).inv(),
+            old(self).status@ is WritingJournal,
+            old(self).sm.journal_length_start <= addr,
+            addr + u64::spec_size_of() <= old(self).sm.journal_entries_start,
+            perm_factory.id() == old(self)@.powerpm_id,
+            forall|s1: Seq<u8>, s2: Seq<u8>| Self::recovery_equivalent_for_app(s1, s2) ==> #[trigger] perm_factory.permits(s1, s2),
+        ensures
+            final(self).inv(),
+            final(self).powerpm.constants() == old(self).powerpm.constants(),
+            final(self).powerpm.id() == old(self).powerpm.id(),
+            *final(self) == (Self{
+                powerpm: final(self).powerpm,
+                ..*old(self)
+            }),
+            final(self).powerpm@.read_state ==
+                update_bytes(old(self).powerpm@.read_state, addr as int, value.spec_to_bytes()),
+            seqs_match_in_range(old(self).powerpm@.durable_state, final(self).powerpm@.durable_state,
+                                final(self).sm.app_area_start as int, final(self).sm.app_area_end as int),
+            seqs_match_in_range(old(self).powerpm@.read_state, final(self).powerpm@.read_state,
+                                final(self).sm.app_area_start as int, final(self).sm.app_area_end as int),
+    {
+        broadcast use axiom_bytes_len;
+
+        let ghost durable_state = self.powerpm@.durable_state;
+        proof {
+            assert(recovers_to(durable_state, self.vm@, self.sm, self.constants));
+            assert forall|s: Seq<u8>| #[trigger] can_result_from_partial_write(s, durable_state, addr as int,
+                                                                              value.spec_to_bytes())
+                implies perm_factory.permits(durable_state, s) by {
+                Self::lemma_partial_write_to_journal_metadata_preserves_recovery(
+                    durable_state, s, addr as int, value.spec_to_bytes(), self.vm@, self.sm, self.constants
+                );
+            }
+        }
+
+        let tracked perm = perm_factory.grant_permission();
+        self.powerpm.serialize_and_write::<PermFactory::Perm, u64>(addr, &value, Tracked(perm));
+
+        proof {
+            broadcast use broadcast_update_bytes_effect_on_subranges;
+            Self::lemma_partial_write_to_journal_metadata_preserves_recovery(
+                durable_state, self.powerpm@.durable_state, addr as int, value.spec_to_bytes(),
+                self.vm@, self.sm, self.constants
+            );
+            lemma_apply_journal_entries_doesnt_change_size(self@.read_state, self.entries@, self.sm);
+        }
+    }
+
     #[inline]
     exec fn write_journal_metadata<PermFactory>(&mut self, Tracked(perm_factory): Tracked<&PermFactory>)
         where
@@ -302,26 +424,27 @@ where
             recover_journal_length(final(self).powerpm@.read_state, final(self).sm) == Some(final(self).journal_length),
             recover_journal_entries(final(self).powerpm@.read_state, final(self).sm, final(self).journal_length) == Some(final(self).entries@),
     {
-        broadcast use group_can_result_from_write_effect;
-        broadcast use pmcopy_axioms;
-
-        let journal_length_crc = {
-            let mut digest = CrcDigest::new();
-            digest.write(&self.journal_length);
-            digest.sum64()
-        };
-
+        let journal_length_crc = calculate_crc(&self.journal_length);
         let journal_entries_crc = self.write_journal_entries::<PermFactory>(Tracked(perm_factory));
-        let tracked perm = perm_factory.grant_permission();
-        self.powerpm.serialize_and_write::<PermFactory::Perm, u64>(self.sm.journal_length_start, &self.journal_length, Tracked(perm));
-        let tracked perm = perm_factory.grant_permission();
-        self.powerpm.serialize_and_write::<PermFactory::Perm, u64>(self.sm.journal_length_crc_start, &journal_length_crc, Tracked(perm));
-        let tracked perm = perm_factory.grant_permission();
-        self.powerpm.serialize_and_write::<PermFactory::Perm, u64>(self.sm.journal_entries_crc_start, &journal_entries_crc, Tracked(perm));
+        let ghost entries_written_read_state = self.powerpm@.read_state;
+
+        proof {
+            assert(validate_static_metadata(self.sm, self.vm@));
+        }
+
+        self.write_journal_metadata_field::<PermFactory>(self.sm.journal_length_start, self.journal_length,
+                                                         Tracked(perm_factory));
+        self.write_journal_metadata_field::<PermFactory>(self.sm.journal_length_crc_start, journal_length_crc,
+                                                         Tracked(perm_factory));
+        self.write_journal_metadata_field::<PermFactory>(self.sm.journal_entries_crc_start, journal_entries_crc,
+                                                         Tracked(perm_factory));
         self.powerpm.flush();
 
         proof {
-            lemma_apply_journal_entries_doesnt_change_size(self@.read_state, self.entries@, self.sm);
+            Self::lemma_journal_recoverable_after_writing_metadata(
+                entries_written_read_state, self.vm@, self.sm, self.journal_length, journal_length_crc,
+                journal_entries_crc, self.entries@
+            );
         }
     }
 
