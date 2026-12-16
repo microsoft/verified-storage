@@ -353,20 +353,8 @@ verus! {
     // by the pmsized_primitive! macro. The macro also generates
     // compile-time assertions to check that the hardcoded sizes
     // and alignments are correct.
-    pmsized_primitive!(u8);
-    pmsized_primitive!(u16);
-    pmsized_primitive!(u32);
-    pmsized_primitive!(u64);
-    pmsized_primitive!(u128);
-    pmsized_primitive!(usize);
-    pmsized_primitive!(i8);
-    pmsized_primitive!(i16);
-    pmsized_primitive!(i32);
-    pmsized_primitive!(i64);
-    pmsized_primitive!(i128);
-    pmsized_primitive!(isize);
-    pmsized_primitive!(bool);
-    pmsized_primitive!(char);
+    // (The pmsized_primitive! invocations are below, outside of verus!, because
+    // the macro's output includes unverified items.)
     // floats are not currently supported by the verifier
     // pmsized_primitive!(f32);
     // pmsized_primitive!(f64);
@@ -423,3 +411,21 @@ verus! {
     }
 
 }
+
+// The pmsized_primitive! macro generates both verified items (wrapped in its own
+// verus! block) and unverified items (unsafe trait impls and compile-time
+// size/alignment checks), so it must be invoked outside of verus!.
+pmsized_primitive!(u8);
+pmsized_primitive!(u16);
+pmsized_primitive!(u32);
+pmsized_primitive!(u64);
+pmsized_primitive!(u128);
+pmsized_primitive!(usize);
+pmsized_primitive!(i8);
+pmsized_primitive!(i16);
+pmsized_primitive!(i32);
+pmsized_primitive!(i64);
+pmsized_primitive!(i128);
+pmsized_primitive!(isize);
+pmsized_primitive!(bool);
+pmsized_primitive!(char);
